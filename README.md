@@ -19,5 +19,6 @@ npm run pack      # → togobridge.mcpb
 
 ## Licence
 
-To be decided with DBCLS. Code ported from the TogoBench prototype keeps
-its MIT notice; see [third_party/](third_party/).
+MIT, copyright Database Center for Life Science (DBCLS); see
+[LICENSE](LICENSE). Code ported from the TogoBench prototype keeps its own
+MIT notice; see [third_party/](third_party/).

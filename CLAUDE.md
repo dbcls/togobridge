@@ -189,6 +189,7 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   `table/{ingest,probe,manifest,adapters}.ts`, `audit/{audit,summarize}.ts`,
   examples, CI, MCPB packaging; `settings.ts`, `tools/result.ts`,
   `list_work`. Tests pass; `npm run pack` builds `togobridge.mcpb`.
+- [x] Licence: MIT, copyright DBCLS (`LICENSE`).
 - [ ] Ported `ingest` / `probe` / `summarize` are not registered: they
   return sample values to the model and are reworked into `open_table` /
   `summarize` first.

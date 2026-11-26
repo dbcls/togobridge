@@ -13,7 +13,9 @@
     "entry_point": "dist/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/dist/index.js"],
+      "args": [
+        "${__dirname}/dist/index.js"
+      ],
       "env": {
         "TOGOBRIDGE_WORKSPACE": "${user_config.workspace_dir}",
         "TOGOBRIDGE_CONFIRM_BEFORE_SEND": "${user_config.confirm_before_send}",
@@ -24,7 +26,10 @@
     }
   },
   "tools": [
-    { "name": "list_work", "description": "作業中の表の一覧（名前と行数）を返します。" }
+    {
+      "name": "list_work",
+      "description": "作業中の表の一覧（名前と行数）を返します。"
+    }
   ],
   "user_config": {
     "workspace_dir": {
@@ -63,10 +68,20 @@
       "default": ""
     }
   },
-  "keywords": ["togobridge", "togomcp", "rdf-portal", "sparql", "bioinformatics", "duckdb"],
-  "license": "UNLICENSED",
+  "keywords": [
+    "togobridge",
+    "togomcp",
+    "rdf-portal",
+    "sparql",
+    "bioinformatics",
+    "duckdb"
+  ],
+  "license": "MIT",
   "compatibility": {
-    "platforms": ["darwin", "win32"],
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
     "runtimes": {
       "node": ">=18.0.0"
     }
