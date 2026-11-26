@@ -1,0 +1,423 @@
+# TogoBridge trial version: implementation specification (draft)
+
+Status: draft, 2026-11-26. Contract: 仕様書「LLM活用 実験データ統合解析ツール（TogoBridge）試行版開発」,
+delivery 2027-03-19. Section references of the form 「仕様書2.2（８）」 point to that document.
+
+## 1. Scope
+
+### 1.1 In scope
+
+Three worked examples (仕様書2.1.1, 表2):
+
+| Example | Input column | Steps | Output |
+|---|---|---|---|
+| 1. Compound screen | compound name | name → ChEMBL ID; recipe `chembl_ic50_by_target` | known IC50 (median, IQR, n) per compound vs. a chosen target |
+| 2. DEG list | UniProt accession or gene symbol | (symbol → UniProt); recipes `uniprot_go_terms`, `uniprot_reactome_pathways` | GO terms and pathways per gene; pathway counts |
+| 3. Gene/variant list | gene symbol or variant | (symbol → approved symbol); recipe `togovar_jp_frequency_clinical` (SPARQL step + TogoVar REST step) | Japanese population frequency and clinical significance (incl. ClinVar-derived) |
+
+Common: human gene symbol → NCBI Gene / UniProt via TogoID on HGNC approved
+symbols, with HGNC previous symbols and aliases as fallback.
+
+Note (2026-11-26, from the TogoMCP MIE files): TogoVar allele frequencies
+are not in the TogoVar SPARQL endpoint (MIE `togovar` gotcha
+`no_frequencies`, checked 2026-10-09); they are REST-only. The
+procurement specification is final and is not changed. Its 2.1.1 already
+requires confirming, with DBCLS, that each database yields the needed
+information; this finding is settled there (first monthly meeting) and
+recorded in the report's design decisions (仕様書2.4). The recipe
+`togovar_jp_frequency_clinical` stays one of the four SPARQL recipes of
+仕様書2.1.2: its SPARQL step (variant selection and ClinVar significance,
+built from MIE examples) is followed by a declared REST step for the
+frequencies (§5.2, "Multi-step recipes").
+
+### 1.2 Out of scope (trial version)
+
+Arbitrary or LLM-authored SPARQL; databases outside 表2; plotting and
+statistical tests; clients other than Claude Desktop; verification against
+TogoPackage-hosted endpoints (only the endpoint override setting exists);
+RDF export.
+
+### 1.3 Acceptance checks that shape the design
+
+- A non-terminal user installs and starts (仕様書1.).
+- Model context use is roughly constant from 100 to 5,000 rows (仕様書2.2（６）, measured in 2.3.2).
+- All three examples run end to end on macOS and Windows 11 (仕様書7.).
+
+## 2. Flow
+
+Example 1 as the reference flow. "Model" means Claude; "user" means the researcher.
+
+1. Model calls `open_table(path)`. TogoBridge ingests, infers roles, stores a
+   manifest, and returns column names with roles and evidence (counts and
+   ratios only). The column-confirmation view opens.
+2. User confirms or edits roles in the view (app-only `set_column_roles`).
+   Without MCP Apps, the user states corrections in chat and the model calls
+   the model-visible `set_column_roles` with column names and roles only.
+3. Model calls `plan_fetch(table, column, step="resolve:chembl_compound")`.
+   TogoBridge collects distinct values, builds the plan (destination, count,
+   query or API form), stores it, and opens the send-confirmation view with
+   the full list. The model receives plan ID, destination, count.
+4. User presses 送信する in the view, which calls app-only `run_plan`.
+   Results go straight into DuckDB; the send log is appended. The model
+   receives (via `get_plan_status` or the view's update message) counts:
+   resolved, unresolved, rate.
+5. Same for `step="recipe:chembl_ic50_by_target"` with parameter
+   `target=CHEMBL203`.
+6. Model calls `summarize(table)` → resolution rates, support counts,
+   summary statistics, number of outliers and flagged rows (counts only).
+7. Model calls `export(table, format="xlsx")` → path of the written file.
+   Sheets: 結果, 未解決, 送信記録, 処理の来歴.
+
+The session can be resumed: `list_work()` returns tables, plans and their
+states from the snapshot.
+
+## 3. Tool surface
+
+Model-visible tools are few and ordered; each description names the next
+tool to call (prototype lesson). App-only tools are hidden from the model.
+
+| Tool | Visibility | Purpose | Returns to model |
+|---|---|---|---|
+| `open_table` | model | ingest + probe; opens column view | table name, rows, per-column role + evidence |
+| `set_column_roles` | app; model in fallback | confirm/edit roles | updated roles |
+| `list_recipes` | model | available steps for a column's ID type | recipe ids, titles, parameters |
+| `plan_fetch` | model | build a plan; opens send view | plan id, destination, n items |
+| `run_plan` | app; separate model tool in fallback | execute a confirmed plan | n ok / failed / pending |
+| `get_plan_status` | model | state of a plan | counts, rates, warnings |
+| `summarize` | model | audit values | counts, rates, stats, n outliers |
+| `export` | model | write xlsx/csv | file path, sheet list |
+| `list_work` | model | resume | tables, plans, states |
+
+`plan_fetch` with `dry_run` semantics is the default: a plan never sends by
+itself (試行モード, 仕様書2.2（８）). When the `confirm_before_send` setting is
+off, `plan_fetch(..., execute=true)` runs immediately and still logs.
+
+Result size cap: 2 KB of text per model-visible result, enforced in a
+wrapper around `registerTool` and covered by tests.
+
+## 4. Table layer
+
+### 4.1 Ingest
+
+- CSV/TSV: DuckDB `read_csv` with explicit `all_varchar=true` for the raw
+  copy, then typed views. Ported from the prototype.
+- XLSX: pure-JS reader (candidate: `exceljs`; evaluate SheetJS licence and
+  distribution) → rows → DuckDB. Multi-sheet files ask for a sheet via the
+  column view. Decide in week 1 after the MCP Apps spike.
+- Files are opened read-only; the raw table is never modified.
+
+### 4.2 Column roles (deterministic)
+
+Roles: `identifier` (with `id_type`), `name` (free text to resolve),
+`measurement`, `categorical`, `opaque`. Port `probe.ts` and extend:
+
+- Column-name hints (`symbol`, `gene`, `uniprot`, `chembl`, `compound`,
+  `IC50`, `log2FC`, `p_value`, …), weighted below value evidence.
+- Numeric-only identifiers (NCBI Gene ID, PubChem CID): treated as
+  `identifier` only with a name hint and integer-only values; otherwise
+  `measurement` or `opaque`. Never sent unless confirmed.
+- Censored values (`<10`, `>100`, `n.d.`, `NA`) count toward
+  `measurement`, so such columns are never proposed as identifiers.
+- Evidence returned to the model: ratios and counts only (e.g. "98% match
+  UniProt accession pattern, 412 distinct"). Sample values appear only in
+  the column view and are not written to the manifest for measurement
+  columns (仕様書2.2（８）).
+
+## 5. Recipes
+
+### 5.1 Location and distribution
+
+Recipes live in the TogoMCP repository (`recipes/*.yaml`), are tested and
+drift-monitored there, and are published as a static index
+(`recipes/index.json`: id, version, sha256, file URL) by the TogoMCP
+deployment. TogoBridge fetches the index at startup, verifies hashes,
+caches them in the workspace, and falls back to a copy bundled in the
+`.mcpb`. Fetching recipes carries no user data and is not logged as a send.
+
+Preferred: a `custom_route` on the TogoMCP server (`/recipes/index.json`,
+next to the existing `/health` and `/` routes), so recipes ship in the
+same release as the MIE files they reference. Alternative: attach a
+recipe bundle to the GitHub Release that `package-skills.yml` already
+creates for each tag. Decide with DBCLS. (TogoMCP deployment note: a new
+env var must also be added to the `deploy.sh` forwarding list.)
+
+### 5.2 Recipe format (draft)
+
+```yaml
+id: uniprot_go_terms
+version: 1
+title_ja: UniProt ID から GO 用語を取得
+input:
+  id_type: uniprot           # must match a confirmed column id_type
+  normalize: uppercase
+source:
+  database: uniprot          # MIE database key
+  mie_example: go_label_pin  # MIE v3 example id (after its VALUES rewrite, §5.2)
+  mie_version: required      # resolved and logged at run time
+endpoint: from_mie           # MIE `endpoint` (or example `endpoint_name`); overridable by settings
+bind:
+  kind: values               # values | bif_or
+  variable: protein          # items replace those of VALUES ?protein { ... }
+  term: "<http://purl.uniprot.org/uniprot/{id}>"
+batch_size: 200
+output:
+  key: protein_id
+  columns:
+    - {name: go_id, type: string}
+    - {name: go_label, type: string}
+    - {name: go_aspect, type: string}
+aggregate: list              # list | numeric_summary | first
+compat:
+  sparqlist: true            # convertible to a SPARQList document
+  tabulae: true              # convertible to a Tabulae layer-1 query
+```
+
+Requirements:
+
+- SPARQL text is never stored in the recipe; it is taken from the MIE
+  example. MIE v3 examples already carry a stable `id` (`MIE_v3_spec.md`
+  §3.3), so `mie_example` is that id.
+- **Batch-form examples.** A recipe may reference only an example that
+  (a) anchors its input in a `VALUES` block, (b) returns one row per
+  input item and output value (no `COUNT`, no `LIMIT`), and (c) still
+  passes `check_mie_examples.py` with its own `verified:` block. Several
+  current examples do not meet this (table below), so the work in
+  仕様書2.1.2 includes rewriting or adding MIE examples. This keeps the
+  queries useful to LLM readers and verified by the same checker.
+- **Binders.** The recipe names how the item list is injected. Two kinds
+  cover the trial set: `values` (replace the items of `VALUES ?var`) and
+  `bif_or` (also rewrite the `bif:contains "'a' OR 'b'"` prefilter that
+  `chembl/molecule_name_resolve` pairs with its `VALUES`). The binder is
+  the only code that edits query text; it is unit-tested in both repos.
+- **Round-trip test (TogoMCP side, offline):** rendering a recipe with the
+  example's own anchor items must reproduce the example's query text, so
+  the example's live `verified:` check also covers the recipe.
+- **Live check (TogoMCP side):** each recipe runs once with a small fixed
+  item list in `mie-drift.yml` (new script `check_recipes.py`, same
+  `net-fail` handling as the existing checkers). This covers REST steps
+  too: for `togovar_jp_frequency_clinical`, the check asserts that the
+  frequency step returns non-empty frequency fields for a fixed variant
+  (e.g. rs671, which has frequencies in 13 REST panels per the MIE). No
+  MIE example backs that step, so this check is its only drift signal;
+  the 2026-10 TogoVar reload renamed REST fields and left them silently
+  empty, which is the failure it must catch.
+
+Fit of current MIE examples (TogoMCP `dev`, 2026-11-26):
+
+| Step | Example | Fits batch form? | Work |
+|---|---|---|---|
+| compound name → ChEMBL ID | `chembl/molecule_name_resolve` | yes (`VALUES ?brand` + `bif:contains` OR) | none; use binder `bif_or` |
+| ChEMBL ID → IC50 vs. target | `chembl/target_activities` | partly: `VALUES ?target`, molecule not anchored, `LIMIT 50` | add example anchored on `VALUES ?molecule` plus target, units bound, no LIMIT |
+| UniProt → GO terms | `uniprot/go_label_pin` | no: subject is a fixed IRI | rewrite with `VALUES ?protein` (same verified result) |
+| UniProt → Reactome pathways | `reactome/protein_to_pathways` | partly: `VALUES ?targetAcc`, but returns COUNT | add a row-level variant (accession, pathway id, name) |
+| variant → ClinVar significance | `togovar/clinvar_significance` | no: fixed variant IRI | rewrite with `VALUES ?variant` |
+| gene → variants | `togovar/gene_variants` | to check (gene-anchored) | rewrite with `VALUES` if needed |
+| TogoVar frequencies | none | not in SPARQL | REST step of the TogoVar recipe |
+
+Multi-step recipes: a recipe may list `steps`, each either `sparql` (an
+MIE example + binder, as above) or `rest` (a named, fixed REST operation
+implemented in TogoBridge, here `togovar_frequency`; no free-form URLs).
+Each step's output keys feed the next step's input. Every step belongs to
+the same plan, so the confirmation view lists all destinations
+(RDF Portal / TogoVar SPARQL and the TogoVar API) before anything is sent.
+Only the trial's TogoVar recipe uses this.
+- Converters to SPARQList and Tabulae are designed (format mapping in the
+  report); implementing them is optional in the trial version.
+
+### 5.3 Recipe set
+
+The four recipes of 仕様書2.1.2: `chembl_ic50_by_target`,
+`uniprot_go_terms`, `uniprot_reactome_pathways`,
+`togovar_jp_frequency_clinical` (SPARQL step + REST step). Resolution and
+conversion (§5.4) are functions, not recipes (仕様書2.1.2).
+
+### 5.4 Functions (not recipes)
+
+- **Compound name → ChEMBL ID**: batched SPARQL from
+  `chembl/molecule_name_resolve` (exact, case-insensitive match on
+  `skos:altLabel`, which holds synonyms and brand names; `rdfs:label`
+  holds only the canonical name, gotcha `label_is_canonical_only`).
+  Unmatched names are reported as unresolved; no fuzzy matching. Because
+  it runs a MIE example, it gets the same example check and drift entry
+  as a recipe (仕様書2.1.2).
+- **Gene symbol**: TogoID conversion from HGNC approved symbol; for
+  misses, map previous and alias symbols to approved symbols, then
+  convert again. Ambiguous aliases are reported, not guessed. Do **not**
+  use HGNC SPARQL for this: in RDF Portal, `skos:altLabel` mixes previous
+  symbols, alias symbols and disease phrases in one untyped predicate,
+  and the MIE (`hgnc`) marks it as fuzzy discovery only. **Decision
+  (2026-11-26): HGNC REST** (`https://rest.genenames.org`, `Accept:
+  application/json`):
+  - Only symbols that TogoID did not convert go to HGNC (usually a small
+    fraction), as one plan with destination `rest.genenames.org`.
+  - Per symbol: `GET /fetch/prev_symbol/{s}`, then `GET
+    /fetch/alias_symbol/{s}` if the first finds nothing. `fetch` takes one
+    term and returns full records, so this is one request per symbol and
+    field; `search` can combine terms but returns only `hgnc_id`, `symbol`
+    and `score`, which does not say which input matched.
+  - Rate limit: at most 10 requests per second (HGNC's stated limit), on
+    top of the fetch layer's per-host concurrency limit.
+  - Result classes: one approved symbol (resolved, then TogoID again),
+    several (ambiguous: listed for the user, not guessed), none
+    (unresolved). A previous-symbol hit wins over an alias hit.
+  - Cached per symbol like other fetches. Unit-tested with captured
+    responses; one opt-in live test.
+- **TogoVar frequencies** (the REST step of `togovar_jp_frequency_clinical`):
+  TogoVar REST (`https://grch38.togovar.org/api`, as wrapped by TogoMCP's
+  `togovar_search_variant`). Port the two quirks
+  TogoMCP handles: `Accept: application/json` (else 501) and dataset given
+  as `{"name": ...}` (a bare string 500s).
+- **Example 3 input forms** (proposal, to settle under 仕様書2.1.1 with
+  DBCLS and trial users):
+  - *Variant list*: accept rsID and GRCh38 `chr-pos-ref-alt` only. Other
+    notations (HGVS etc.) are reported as unresolved. Variant IRIs follow
+    the MIE pattern `hco/{chr}/GRCh38#{pos_vcf}-{ref_vcf}-{alt_vcf}`, so the
+    `chr-pos-ref-alt` form must be normalized to VCF positions first
+    (indels in particular).
+  - *Gene list*: a gene has far too many variants to list (ALDH2 alone
+    has 27,895 per the MIE `gene_variants` example), so a gene input
+    returns a fixed summary, not all variants. Per gene: variants with
+    ClinVar germline significance pathogenic or likely pathogenic, each
+    with Japanese-population frequencies (ToMMo and the other Japanese
+    panels the API returns). Fetched with TogoVar REST filtered by HGNC
+    ID and clinical significance (`gene_hgnc_id`, `clinical_significance`,
+    as in TogoMCP's `togovar_search_variant`), paged with `limit` ≤ 1,000
+    and key-based `next_offset` past 10,000 rows. At least one request per
+    gene; the rate and the cap per gene are set in the requirements step.
+  - Output: per-variant rows go to the export; the model receives
+    per-gene counts only (n variants, n with a Japanese frequency, n
+    common in Japan above a threshold to decide).
+- **ID → ID**: TogoID API, batched, 1:N preserved.
+
+## 6. Sending data: plans, confirmation and the send log
+
+### 6.1 Plan
+
+A plan records: id, created_at, step (resolve / convert / recipe),
+recipe id + version, MIE version, destination URL(s), source table and
+column, distinct items (stored locally), batch layout, rendered query
+template, state (`planned` → `approved` → `running` → `done` /
+`partial` / `failed`). Plans persist in the snapshot.
+
+### 6.2 Confirmation with MCP Apps (primary)
+
+- `plan_fetch` carries `_meta.ui.resourceUri = "ui://togobridge/confirm.html"`.
+  The view loads the plan through an app-only tool and shows destination,
+  count, the full item list, and the query.
+- `run_plan` has `_meta.ui.visibility: ["app"]`, so only the view can call it.
+- Week-1 spike (仕様書2.2（８）): confirm that Claude Desktop renders `ui://`
+  views from an MCPB server, that app-only tools are hidden from the
+  model, and that data the view fetches through app-only tools does not
+  enter the model context. Record the result in `docs/spike-mcp-apps.md`.
+- State as of 2026-11-26: Claude's developer docs show MCP Apps rendering
+  in Claude Desktop from local stdio servers added through
+  `claude_desktop_config.json` (the official ext-apps examples), with a
+  per-server Allow / Always allow prompt before the first view. MCPB
+  servers are also stdio, so the spike is expected to pass, but no source
+  says so for MCPB explicitly. A public feature request reports that
+  locally configured Streamable HTTP servers fall back to text; that does
+  not apply to stdio. Spike checklist additions: the display permission
+  prompt (the user guide must explain it), whether `ui.domain` is needed
+  for a local server (Claude's format is derived from a server URL, which
+  a local server does not have), and whether the view can call app-only
+  tools before the user has chosen Always allow.
+- Library: `@modelcontextprotocol/ext-apps` (2.0.4 on npm, 2026-11-26),
+  `registerAppTool()` / `registerAppResource()` on the server side.
+
+### 6.3 Fallback: separate tools + Claude Desktop approval
+
+If the spike fails: `plan_fetch` returns the plan ID and writes the full
+list to `${WORKSPACE}/plans/<id>.xlsx` for the user to open; `run_plan`
+becomes a model-visible tool whose description states that it sends data
+and must be approved. The user guide tells users not to choose 常に許可
+for `run_plan` (仕様書2.2（８）).
+
+### 6.4 Send log
+
+Append-only JSONL in the workspace and a 送信記録 sheet in every export:
+timestamp, plan id, destination, query (template + batch index), number
+and list of items, recipe id/version, MIE version, HTTP status, row
+counts. The text of every model-visible tool result is logged too
+(仕様書2.2（８）「LLMに返した要約の内容も記録すること」).
+
+## 7. Settings (`manifest.json` `user_config`)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `workspace_dir` | directory | `~/TogoBridge` | state, cache, logs, exports |
+| `confirm_before_send` | boolean | true | require confirmation for every plan |
+| `allowed_endpoints` | string | RDF Portal, TogoVar (SPARQL and API), TogoID, HGNC REST | comma-separated destinations a plan may use |
+| `excluded_columns` | string | empty | comma-separated column names never sent |
+| `endpoint_overrides` | string | empty | `database=url` pairs (TogoPackage etc., 仕様書2.2（７）) |
+
+`user_config` types are `string`, `number`, `boolean`, `directory` and
+`file`; `multiple` applies only to `directory` and `file`, so list-valued
+settings are comma-separated strings parsed in `src/settings.ts`.
+
+Manifest version: `"0.3"`. The CLI (`@anthropic-ai/mcpb` 2.1.2, the
+current release) also ships a `0.4` schema, but 0.4 only adds the `uv`
+server type for Python and is marked experimental; MANIFEST.md still
+names 0.3 as current. Set `compatibility.platforms` to
+`["darwin", "win32"]` and `compatibility.claude_desktop` to the version
+used in the MCP Apps spike.
+
+## 8. Fetch layer
+
+- POST for SPARQL; `Accept: application/sparql-results+json`.
+- Batch size from the recipe; global concurrency limit (default 2 per
+  host); exponential backoff on 429/5xx; per-batch timeout.
+- Cache per (recipe id+version, endpoint, item) in DuckDB; cache hits are
+  logged as such and not re-sent.
+- On timeout: keep completed batches, mark the plan `partial`, list
+  pending items in the view and the export.
+
+## 9. Join and audit
+
+- Port per-key aggregation (`numeric_summary`: n, median, q25, q75;
+  `list`: n_unique, sorted values) and 1:N-preserving LEFT JOIN from the
+  prototype's `record_enrichment` / `record_conversion`, without the CSV
+  input path.
+- Audit (port `audit.ts`, `summarize.ts`): resolution rate per step,
+  support count (n) per key with a low-support threshold, summary
+  statistics, Tukey outliers; example-1 specific check: fold difference
+  between the user's and the literature IC50, flagged at ≥10×.
+- Zero-row results for a whole batch are flagged as possible silent
+  failure, not reported as "no data".
+
+## 10. Port map from TogoBench v0.1.0
+
+| Prototype | Destination | Action |
+|---|---|---|
+| `src/duck.ts` | `src/db/duck.ts` | port as is; rename env vars `TOGOBENCH_*` → `TOGOBRIDGE_*`, snapshot dir name |
+| `src/workspace.ts` | `src/workspace.ts` | port; new subdirs `plans/`, `sendlog/`, `recipes/`, `exports/` |
+| `src/manifest.ts` | `src/table/manifest.ts` | port; add `id_type`, `confirmed`, drop sample values for measurements |
+| `src/tools/probe.ts` | `src/table/probe.ts` | port and extend (§4.2) |
+| `src/tools/ingest.ts` | `src/table/ingest.ts` | port CSV path; replace XLSX path |
+| `src/adapters.ts` | `src/table/` | port only the parts used by ingest |
+| `src/audit.ts`, `src/tools/summarize.ts` | `src/audit/` | port; output reduced to counts for the model |
+| `src/metrics.ts` | `src/plan/sendlog.ts` | reuse the append-only JSONL pattern |
+| aggregation/JOIN in `record_enrichment.ts`, `record_conversion.ts` | `src/join/` | extract the SQL; drop CSV-body parameters |
+| `manifest.json`, `.mcpbignore`, `package.json` scripts, CI workflows | same | port; rename, add `user_config` (§7) |
+| `examples/compound_screening`, `examples/deg_list` | `examples/` | port; add `variant_list` |
+| tests for the above | `tests/` | port; replace captured TogoMCP responses with captured HTTP fixtures |
+| `sparql.ts`, `sparql_validator.ts`, `enrich*.ts`, `mie.ts`, `record_mie.ts`, `togomcp.ts`, `resolve.ts`, `convert.ts`, `record_resolution.ts` | none | do not port |
+
+## 11. Milestones (aligned with the proposal schedule)
+
+| When | Work |
+|---|---|
+| Dec wk 1 | repository skeleton and port (§10); MCP Apps spike (§6.2); XLSX reader choice |
+| Dec | recipe format and loader; first recipe (`uniprot_go_terms`) end to end; TogoMCP-side example check and drift entry |
+| Jan | fetch layer, plans, confirmation view, send log; resolution functions; remaining recipes; trial skill (example 1) in `togo_mcp/data/skills/public/`, shipped in one TogoMCP release (every skill edit makes SEP-2640 hosts ask users to re-approve) |
+| Feb | export; audit; macOS/Windows 11 install checks; context and time measurements (100 to 5,000 rows); user guide |
+| Mar | trial users' feedback; report; delivery 2027-03-19 |
+
+## 12. Open questions
+
+1. Repository owner (dbcls org, or `arkinjo/togobridge` then transfer).
+2. Recipe index hosting (§5.1).
+3. ~~Stable IDs on MIE SPARQL examples~~: resolved, MIE v3 examples have `id`.
+4. ~~HGNC alias source~~: resolved, HGNC REST (§5.4). ~~Compound names~~: resolved, `chembl/molecule_name_resolve`.
+5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
+6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
+7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). MCP Apps from an MCPB server: likely (local stdio servers render in Claude Desktop) but confirm in the week-1 spike (§6.2).

@@ -1,0 +1,183 @@
+# TogoBridge: Claude Code Project Guide
+
+Read this before making any non-trivial change. The canonical
+specification is `docs/specs.md`; the Japanese procurement
+specification (仕様書「LLM活用 実験データ統合解析ツール（TogoBridge）試行版開発」)
+is the contract this repository delivers against. Where the two disagree,
+the procurement specification wins and `docs/specs.md` must be fixed.
+
+## Mission
+
+Wet-lab researchers who cannot use a terminal or Python want to join their
+own Excel/CSV tables (compound screens, DEG lists, variant lists) with
+public data in RDF Portal. TogoMCP handles one-shot questions well but
+breaks on the researcher's own table: scale (the table enters the LLM
+context), determinism (joins and statistics done by the LLM), silent
+failures (SPARQL that returns wrong results without error), confidentiality
+(unpublished measurements enter the LLM context) and persistence (state is
+lost when the chat closes).
+
+TogoBridge is a local MCP server, distributed as an MCPB bundle for Claude
+Desktop, that reads the table on the researcher's machine, fetches public
+attributes itself, joins them in DuckDB, and returns only a short summary
+to the model. It complements TogoMCP; it does not replace it.
+
+## Lineage
+
+TogoBridge reuses selected modules from the TogoBench prototype
+(`arkinjo/togobench`, v0.1.0, MIT, May 2026). The prototype is archived and
+is not developed further. Ported files keep a header line
+`Ported from togobench v0.1.0 (MIT): <original path>`. Do not copy anything
+else from the prototype without recording it the same way.
+
+The prototype's central design is deliberately reversed here:
+
+| | TogoBench v0.1.0 | TogoBridge |
+|---|---|---|
+| Who talks to public endpoints | Claude, via TogoMCP | TogoBridge itself (HTTPS) |
+| How results reach DuckDB | Claude pastes CSV into `record_*` tools | Fetched directly; never pass through the model |
+| Where SPARQL comes from | Hard-coded builders + LLM-authored queries behind a validator | Recipes: declarative definitions in the TogoMCP repository that reference verified MIE examples |
+| Where MIE pitfalls live | Copied into `sparql.ts` / `sparql_validator.ts` | Only in MIE files (TogoMCP repository) |
+| What the model sees | Keys, queries, CSV bodies | Column names, counts, rates, short Japanese summaries |
+
+## Architecture in one page
+
+```
+Researcher's file (read-only)
+   │
+   ▼
+TogoBridge (MCPB, local Node process)
+   ├─ table/   ingest (CSV/TSV/XLSX) → DuckDB; deterministic column roles
+   ├─ plan/    a fetch plan: destination, recipe, unique IDs, query; send log
+   ├─ fetch/   HTTPS only through here: SPARQL POST, TogoID, name resolution
+   │           (batching, cache, retry, concurrency limit, timeouts)
+   ├─ join/    1:N-preserving joins and per-key aggregation in DuckDB
+   ├─ audit/   resolution rate, support counts, summary stats, outliers
+   ├─ export/  Excel/CSV with "unresolved" and "send log" sheets
+   └─ ui/      MCP Apps views: column confirmation, send confirmation
+   │
+   ├──► recipe index (served from the TogoMCP deployment; bundled fallback)
+   └──► RDF Portal and TogoVar SPARQL, TogoVar API, TogoID API, HGNC REST
+```
+
+## Hard rules (do not change without strong reason)
+
+1. **No cell values reach the model.** Tool results contain column names,
+   counts, rates, statistics and fixed-form Japanese text. Lists of IDs,
+   names, unresolved items and sample values go to MCP Apps views, the
+   send log and exported files only. Tests assert this (see
+   `tests/leak.test.ts`).
+2. **Bounded tool results.** Every model-visible tool result has a size
+   cap that does not depend on row count. Never return a table, a list of
+   keys or a CSV body to the model.
+3. **All network I/O goes through `src/fetch/`,** and every request that
+   carries user-derived data (IDs, names) is preceded by a plan and
+   written to the send log. A request that is not in a plan is a bug.
+4. **No model-initiated sends while confirmation is on.** The tool that
+   executes a plan is app-only (`_meta.ui.visibility: ["app"]`) when MCP
+   Apps is available. In the fallback mode it is a separate tool that
+   relies on Claude Desktop's per-call approval (see specs §6.3).
+5. **No SPARQL pitfalls or TogoMCP usage rules in this repository.** Query
+   text comes from recipes, which reference MIE examples. If a query is
+   wrong, fix the MIE or the recipe in the TogoMCP repository.
+6. **No LLM-authored SPARQL in the trial version.** Requests outside the
+   recipe set are redirected to TogoMCP.
+7. **Only user-confirmed identifier columns leave the machine.** Columns
+   whose role is not confirmed as `identifier`, and columns listed in the
+   `excluded_columns` setting, are never sent.
+8. **Original files are read-only.** Everything in DuckDB is derived.
+9. **Batches, not loops.** `SELECT DISTINCT` the keys, split into batches,
+   send with bounded concurrency.
+10. **No embedded SPARQL engine and no `SERVICE` federation.** Joins happen
+    in DuckDB.
+11. **DuckDB-WASM, in memory, with EXPORT/IMPORT snapshots** (ported from
+    the prototype; see "Known pitfalls").
+12. **No native dependencies.** The `.mcpb` must run on Claude Desktop's
+    bundled Node on macOS and Windows 11 without codesigning.
+
+## Repository layout (target)
+
+```
+togobridge/
+├── CLAUDE.md, README.md, LICENSE, CHANGELOG.md
+├── manifest.json            MCPB manifest (user_config: see specs §7)
+├── package.json, tsconfig.json, vitest.config.ts, .mcpbignore
+├── src/
+│   ├── index.ts             server entry; registers tools and ui:// resources
+│   ├── settings.ts          user_config → typed settings
+│   ├── workspace.ts         workspace dir layout            (ported)
+│   ├── db/duck.ts           DuckDB-WASM + snapshots          (ported)
+│   ├── table/
+│   │   ├── ingest.ts        CSV/TSV/XLSX → DuckDB            (ported, XLSX reworked)
+│   │   ├── probe.ts         column role inference            (ported, improved)
+│   │   └── manifest.ts      column manifest YAML             (ported)
+│   ├── recipes/
+│   │   ├── schema.ts        recipe types + validation (zod)
+│   │   └── loader.ts        fetch index, verify, cache, bundled fallback
+│   ├── plan/
+│   │   ├── plan.ts          build/store fetch plans
+│   │   └── sendlog.ts       append-only send log
+│   ├── fetch/
+│   │   ├── http.ts          POST, retry, timeout, concurrency, cache
+│   │   ├── sparql.ts        run a recipe over batched IDs
+│   │   ├── togoid.ts        ID conversion via TogoID API
+│   │   └── resolve/         name → ID (chembl.ts, hgnc.ts)
+│   ├── join/
+│   │   ├── aggregate.ts     per-key aggregation             (from record_enrichment)
+│   │   └── join.ts          1:N-preserving LEFT JOIN        (from record_conversion)
+│   ├── audit/
+│   │   ├── audit.ts         thresholds and warnings          (ported)
+│   │   └── summarize.ts     stats, Tukey outliers            (ported)
+│   ├── export/xlsx.ts       result + unresolved + send log sheets
+│   ├── ui/                  MCP Apps HTML (columns.html, confirm.html)
+│   └── tools/               one file per tool, registerXxx(server)
+├── examples/                compound_screening, deg_list   (ported), variant_list (new)
+└── tests/
+```
+
+## Common commands
+
+```bash
+npm install
+npm test                         # vitest; network tests are opt-in
+TOGOBRIDGE_LIVE=1 npm test       # also hit real endpoints
+npm run build
+npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.mcpb
+```
+
+## Coding standards
+
+- TypeScript strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`;
+  ESM with `.js` import suffixes.
+- `McpServer.registerTool(name, config, handler)`; zod input schemas.
+- All filesystem writes go through `src/workspace.ts`.
+- No `console.log` (it corrupts the stdio channel); use `console.error`.
+- Model-facing text is Japanese, short and templated (`src/tools/messages.ts`).
+- Every tool that mutates DuckDB calls `markDirty()` after its last write.
+
+## Known pitfalls (carried over from the prototype)
+
+- **MCPB CLI**: run `node_modules/.bin/mcpb` (plain `npx mcpb` resolves to
+  another package). Run `mcpb clean` after `mcpb pack`.
+- **`manifest_version`**: `"0.3"` (checked 2026-11-26: MANIFEST.md names
+  0.3 as current; CLI 2.1.2 also accepts the experimental 0.4, which only
+  adds the Python `uv` server type).
+- **`user_config` `multiple`** works only for `directory` and `file`;
+  list settings are comma-separated strings.
+- **MCP Apps in Claude Desktop** ask the user to Allow / Always allow
+  before a view first renders; the user guide must show this step.
+- **Native DuckDB in `.mcpb` fails on macOS** (Library Validation refuses
+  dylibs signed with another Team ID; ad-hoc re-signing does not help).
+  Hence DuckDB-WASM.
+- **DuckDB-WASM Node runtime cannot write the host filesystem** through
+  `db.open({ path })`; only `EXPORT DATABASE` / `IMPORT DATABASE` reach
+  disk. Do not switch to file-backed databases.
+- **IMPORT leaves read handles open**, so re-EXPORT to the same directory
+  fails. Export to a sibling temp dir and swap with rename.
+- **Import DuckDB-WASM lazily** (dynamic import inside `loadModule()`), or a
+  failed WASM load kills the server before `initialize`.
+- **Windows**: double-clicking `.mcpb` did not install in the prototype's
+  tests; install from Claude Desktop's extension settings.
+- **XLSX via the DuckDB `excel` extension is unverified under WASM in
+  Claude Desktop** (needs a network extension download). Default to a
+  pure-JS reader (specs §4.1).
