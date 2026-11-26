@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.tsbuildinfo
+vitest.config.*.timestamp-*
+togobridge*.mcpb
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.env
+.env.*
+.claude/settings.local.json
+*.log
+npm-debug.log*

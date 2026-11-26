@@ -1,0 +1,48 @@
+name: Release
+
+# Tag-triggered builds. Pushing a tag like `v0.1.0` runs the test suite,
+# builds togobridge.mcpb on a Linux runner (no platform-specific codesign
+# needed since the duckdb-wasm migration), and attaches it to a GitHub
+# Release at the same tag. The README documents this flow under "Releases".
+#
+# Reproduce locally with:
+#   git tag -a v0.1.0 -m "v0.0.1"
+#   git push origin v0.1.0
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write  # needed to create the GitHub Release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Run vitest
+        run: npm test
+
+      - name: Build .mcpb
+        run: npm run pack
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: togobridge.mcpb
+          generate_release_notes: true
+          fail_on_unmatched_files: true

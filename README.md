@@ -1,0 +1,23 @@
+# TogoBridge
+
+TogoBridge is a local MCP server for Claude Desktop, distributed as an
+MCPB bundle. It reads a researcher's own Excel/CSV table on their
+computer, fetches public attributes from RDF Portal and related services
+after the user confirms what will be sent, joins them locally in DuckDB,
+and returns only short summaries to the model.
+
+Trial version under development for DBCLS (delivery 2027-03-19).
+Design: [docs/specs.md](docs/specs.md). Contributor guide: [CLAUDE.md](CLAUDE.md).
+
+## Development
+
+```bash
+npm ci
+npm test
+npm run pack      # → togobridge.mcpb
+```
+
+## Licence
+
+To be decided with DBCLS. Code ported from the TogoBench prototype keeps
+its MIT notice; see [third_party/](third_party/).

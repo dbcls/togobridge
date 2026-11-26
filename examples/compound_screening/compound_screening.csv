@@ -1,0 +1,17 @@
+compound_name,plate_id,replicate,ic50_nM_experimental
+imatinib,A,1,220
+imatinib,A,2,210
+imatinib,B,1,235
+erlotinib,A,1,2.5
+erlotinib,A,2,3.5
+erlotinib,B,1,2.9
+gefitinib,A,1,1.0
+gefitinib,A,2,1.5
+gefitinib,B,1,1.2
+sunitinib,A,1,18.0
+sunitinib,A,2,21.5
+dasatinib,A,1,0.8
+dasatinib,A,2,1.1
+TGB-cmpd-001,A,1,45
+TGB-cmpd-001,A,2,52
+TGB-cmpd-002,A,1,1200

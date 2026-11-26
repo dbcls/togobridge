@@ -1,0 +1,31 @@
+# Source TypeScript and tests are excluded from the bundle —
+# only compiled dist/ and runtime node_modules ship.
+src/
+tests/
+*.ts
+!dist/**/*.ts
+
+# Build artifacts and editor files
+*.tsbuildinfo
+.tsbuildinfo
+.DS_Store
+.idea/
+.vscode/
+
+# Repo metadata
+.git/
+.github/
+.gitignore
+
+# CI / docs that don't need to be in the runtime bundle
+README.md
+CLAUDE.md
+docs/
+
+# DuckDB working files
+*.duckdb
+*.duckdb.wal
+
+# Tests / coverage
+coverage/
+vitest.config.ts

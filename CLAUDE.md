@@ -27,8 +27,9 @@ to the model. It complements TogoMCP; it does not replace it.
 TogoBridge reuses selected modules from the TogoBench prototype
 (`arkinjo/togobench`, v0.1.0, MIT, May 2026). The prototype is archived and
 is not developed further. Ported files keep a header line
-`Ported from togobench v0.1.0 (MIT): <original path>`. Do not copy anything
-else from the prototype without recording it the same way.
+`Ported from togobench v0.1.0 (MIT): <original path>`, and the prototype's
+MIT notice is kept in `third_party/`. Do not copy anything else from the
+prototype without recording it the same way.
 
 The prototype's central design is deliberately reversed here:
 
@@ -181,3 +182,14 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - **XLSX via the DuckDB `excel` extension is unverified under WASM in
   Claude Desktop** (needs a network extension download). Default to a
   pure-JS reader (specs §4.1).
+
+## Status
+
+- [x] Skeleton and port (specs §10): `db/duck.ts`, `workspace.ts`,
+  `table/{ingest,probe,manifest,adapters}.ts`, `audit/{audit,summarize}.ts`,
+  examples, CI, MCPB packaging; `settings.ts`, `tools/result.ts`,
+  `list_work`. Tests pass; `npm run pack` builds `togobridge.mcpb`.
+- [ ] Ported `ingest` / `probe` / `summarize` are not registered: they
+  return sample values to the model and are reworked into `open_table` /
+  `summarize` first.
+- [ ] MCP Apps spike (specs §6.2), XLSX reader choice (specs §4.1).

@@ -1,0 +1,74 @@
+{
+  "manifest_version": "0.3",
+  "name": "togobridge",
+  "display_name": "TogoBridge",
+  "version": "0.0.1",
+  "description": "手元の Excel / CSV の表に、RDF Portal などの公共データを結合します。表の値は手元から出しません。",
+  "long_description": "TogoBridge reads a researcher's own Excel/CSV/TSV table on this computer, fetches public attributes (ChEMBL, UniProt, Reactome, TogoVar via RDF Portal and related services) after the user confirms what will be sent, joins them locally in DuckDB, and returns only short summaries to Claude. Trial version for DBCLS.",
+  "author": {
+    "name": "Anima Machina G.K. for DBCLS"
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "TOGOBRIDGE_WORKSPACE": "${user_config.workspace_dir}",
+        "TOGOBRIDGE_CONFIRM_BEFORE_SEND": "${user_config.confirm_before_send}",
+        "TOGOBRIDGE_ALLOWED_ENDPOINTS": "${user_config.allowed_endpoints}",
+        "TOGOBRIDGE_EXCLUDED_COLUMNS": "${user_config.excluded_columns}",
+        "TOGOBRIDGE_ENDPOINT_OVERRIDES": "${user_config.endpoint_overrides}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "list_work", "description": "作業中の表の一覧（名前と行数）を返します。" }
+  ],
+  "user_config": {
+    "workspace_dir": {
+      "type": "directory",
+      "title": "作業用フォルダ",
+      "description": "TogoBridge が作業の状態、送信記録、出力ファイルを保存するフォルダです。",
+      "required": true,
+      "default": "${HOME}/TogoBridge"
+    },
+    "confirm_before_send": {
+      "type": "boolean",
+      "title": "送信前に毎回確認する",
+      "description": "オンのとき、外部に ID や名称を送る前に必ず確認画面を表示します。オフにしても送信記録は残ります。",
+      "required": false,
+      "default": true
+    },
+    "allowed_endpoints": {
+      "type": "string",
+      "title": "送信してよい送信先",
+      "description": "カンマ区切りのホスト名。ここにない送信先には送りません。",
+      "required": false,
+      "default": "rdfportal.org,grch38.togovar.org,api.togoid.dbcls.jp,rest.genenames.org"
+    },
+    "excluded_columns": {
+      "type": "string",
+      "title": "外部に送らない列",
+      "description": "カンマ区切りの列名。ここに挙げた列の値は、判定にかかわらず送りません。",
+      "required": false,
+      "default": ""
+    },
+    "endpoint_overrides": {
+      "type": "string",
+      "title": "取得先の切り替え（上級者向け）",
+      "description": "database=URL をカンマ区切りで指定すると、その DB の SPARQL エンドポイントを差し替えます（例: uniprot=https://example.org/sparql）。",
+      "required": false,
+      "default": ""
+    }
+  },
+  "keywords": ["togobridge", "togomcp", "rdf-portal", "sparql", "bioinformatics", "duckdb"],
+  "license": "UNLICENSED",
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}
