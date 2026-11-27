@@ -349,13 +349,29 @@ Two processes may serve one workspace at the same time. Consequences:
 
 - Plans, manifests and the send log are files; each call reads them.
   Writes are atomic (temp file + rename); the send log is append-only.
-- DuckDB: the prototype design (one in-memory database, debounced
-  snapshot export) loses writes when two processes export. Proposal: each
-  mutating tool call takes a workspace lock file, imports the snapshot,
-  changes it, exports it and releases the lock; read-only calls import
-  without the lock. Measured import/export times in the prototype
-  (90 to 410 ms for 10K rows) fit the 5,000-row target. To confirm with
-  a two-process test before `open_table` is written.
+- DuckDB: `src/db/store.ts`. Each call loads the latest snapshot into a
+  fresh in-memory database. A mutating call (`withWrite`) takes the
+  workspace lock (`LOCK`, exclusive create; stale after 60 s), loads the
+  current generation, applies the change, exports a **new generation
+  directory** (`gen-NNNNNN/`) and switches `CURRENT` to it by atomic
+  rename; three generations are kept. Generations are never overwritten,
+  so DuckDB-WASM never reopens a path it read before, and readers
+  (`withRead`, no lock) never see a half-written snapshot. Hold the lock
+  for local work only: fetch from the network first, then store.
+- Two-process test (2026-11-27, Linux VM, `scripts/multiproc/`):
+  | Design | Writes (2 processes) | Kept | Note |
+  |---|---|---|---|
+  | prototype (`duck.ts`: in-memory + snapshot swap) | 20 + 20 | 20 | the second process crashed (`ENOTEMPTY` while swapping the snapshot dir) |
+  | `store.ts` | 20 + 20, 30 + 30, 50 + 50 | all | median 29 to 35 ms per write; max 1 to 3 s (WASM start-up, lock waits) |
+
+  Cost at the size target (5,000-row table, 5,000-row resolution table,
+  20,000-row 1:N enrichment): read 60 ms, small write 73 ms, write with a
+  20,000-row join 125 ms (medians); first call about 1.1 s (WASM init).
+  To repeat on macOS and Windows 11 (Windows rename semantics: retried on
+  EPERM/EBUSY).
+- Tools move from `duck.ts` (`runStatement` / `markDirty`) to
+  `withRead` / `withWrite` as they are rewritten; `duck.ts` stays only
+  for the ported tests until then.
 
 ### 6.6 Paths TogoBridge cannot control (user guide, 仕様書2.3.3)
 
@@ -447,4 +463,4 @@ used in the MCP Apps spike.
 5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
 6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
 7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11 to check.
-8. Multi-process DuckDB (§6.5): confirm the lock-and-snapshot-per-call proposal with a two-process test.
+8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); repeat the test on macOS and Windows 11.

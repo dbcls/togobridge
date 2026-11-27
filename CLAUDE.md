@@ -94,8 +94,10 @@ TogoBridge (MCPB, local Node process)
 11. **DuckDB-WASM with EXPORT/IMPORT snapshots** (ported from the
     prototype; see "Known pitfalls"). Claude Desktop may run several
     processes of this server on one workspace, so state is read from disk
-    on every call and mutations go through a workspace lock (specs §6.5).
-    Never trust an in-memory copy of a plan, table or setting across calls.
+    on every call and mutations go through `src/db/store.ts`
+    (`withRead` / `withWrite`: workspace lock, one snapshot generation per
+    write; specs §6.5). Never trust an in-memory copy of a plan, table or
+    setting across calls, and never hold the lock across network I/O.
 12. **No native dependencies.** The `.mcpb` must run on Claude Desktop's
     bundled Node on macOS and Windows 11 without codesigning.
 
@@ -205,4 +207,5 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   return sample values to the model and are reworked into `open_table` /
   `summarize` first.
 - [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
-- [ ] Windows 11 spike run; offline XLSX; two-process DuckDB test (specs §6.5).
+- [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
+- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on macOS and Windows 11.

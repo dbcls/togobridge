@@ -1,0 +1,190 @@
+/**
+ * Multi-process-safe DuckDB store (docs/specs.md §6.5). Spike version.
+ *
+ * Claude Desktop may run several processes of this server on one
+ * workspace. Each tool call therefore works on a fresh in-memory database
+ * loaded from the latest snapshot, and a mutating call publishes a new
+ * snapshot generation under a workspace lock:
+ *
+ *   <root>/CURRENT          text file with the current generation number
+ *   <root>/gen-000042/      EXPORT DATABASE output (schema.sql, load.sql, CSVs)
+ *   <root>/LOCK             exclusive-create lock file {pid, at}
+ *
+ * Generations are never overwritten, so an IMPORT never reuses a path that
+ * a previous EXPORT or IMPORT touched (DuckDB-WASM keeps read handles open,
+ * see CLAUDE.md "Known pitfalls"), and a reader never sees a half-written
+ * snapshot. Old generations are removed after KEEP_GENERATIONS.
+ *
+ * Hold the lock only for local work: fetch from the network first, then
+ * call withWrite() to store the results. The lock is treated as stale
+ * after LOCK_STALE_MS (a crashed process).
+ */
+
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+
+import type * as DuckDBWasm from '@duckdb/duckdb-wasm/blocking';
+
+type DuckDBModule = typeof DuckDBWasm;
+type Bindings = ReturnType<DuckDBModule['createDuckDB']> extends Promise<infer R> ? R : never;
+export type Connection = ReturnType<Bindings['connect']>;
+
+const KEEP_GENERATIONS = 3;
+const LOCK_STALE_MS = 60_000;
+const LOCK_WAIT_MS = 30_000;
+
+let _mod: DuckDBModule | null = null;
+let _db: Bindings | null = null;
+
+async function bindings(): Promise<Bindings> {
+  if (_db) return _db;
+  _mod ??= (await import('@duckdb/duckdb-wasm/blocking')) as DuckDBModule;
+  const dist = dirname(createRequire(import.meta.url).resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm'));
+  _db = await _mod.createDuckDB(
+    {
+      mvp: { mainModule: join(dist, 'duckdb-mvp.wasm'), mainWorker: join(dist, 'duckdb-node-mvp.worker.cjs') },
+      eh: { mainModule: join(dist, 'duckdb-eh.wasm'), mainWorker: join(dist, 'duckdb-node-eh.worker.cjs') },
+    },
+    new _mod.ConsoleLogger(_mod.LogLevel.WARNING),
+    _mod.NODE_RUNTIME,
+  );
+  await _db.instantiate(() => {});
+  return _db;
+}
+
+/** A fresh, empty in-memory database for one call. */
+async function freshConnection(): Promise<Connection> {
+  const db = await bindings();
+  db.reset();
+  db.open({});
+  return db.connect();
+}
+
+function genDir(root: string, gen: number): string {
+  return join(root, `gen-${String(gen).padStart(6, '0')}`);
+}
+
+export function currentGeneration(root: string): number {
+  try {
+    const n = Number(readFileSync(join(root, 'CURRENT'), 'utf8').trim());
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function sq(s: string): string {
+  return `'${s.replace(/'/g, "''")}'`;
+}
+
+function importGeneration(con: Connection, root: string, gen: number): void {
+  if (gen === 0) return;
+  con.query(`IMPORT DATABASE ${sq(genDir(root, gen))}`);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function acquireLock(root: string): Promise<() => void> {
+  const path = join(root, 'LOCK');
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(path, 'wx');
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      closeSync(fd);
+      return () => rmSync(path, { force: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS) {
+          console.error('[TogoBridge] removing stale workspace lock');
+          rmSync(path, { force: true });
+          continue;
+        }
+      } catch {
+        continue; // lock vanished between open and stat
+      }
+      if (Date.now() > deadline) throw new Error('TogoBridge: workspace is busy (lock wait timed out)');
+      await sleep(20 + Math.random() * 30);
+    }
+  }
+}
+
+function collectOld(root: string, current: number): void {
+  for (const name of readdirSync(root)) {
+    const m = /^gen-(\d+)$/.exec(name);
+    if (m && Number(m[1]) <= current - KEEP_GENERATIONS) {
+      rmSync(join(root, name), { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Windows refuses to replace a file another process has open (EPERM /
+ * EBUSY); retry briefly. POSIX rename replaces atomically.
+ */
+async function renameRetry(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== 'EPERM' && code !== 'EBUSY') || i >= 50) throw e;
+      await sleep(20);
+    }
+  }
+}
+
+/**
+ * Read-only call: latest snapshot, no lock. If writers advance past
+ * KEEP_GENERATIONS while we import, the generation may vanish under us;
+ * retry once on the then-current generation.
+ */
+export async function withRead<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  mkdirSync(root, { recursive: true });
+  for (let attempt = 0; ; attempt++) {
+    const con = await freshConnection();
+    try {
+      try {
+        importGeneration(con, root, currentGeneration(root));
+      } catch (e) {
+        if (attempt === 0) continue;
+        throw e;
+      }
+      return await fn(con);
+    } finally {
+      con.close();
+    }
+  }
+}
+
+/** Mutating call: lock, load latest, change, publish a new generation. */
+export async function withWrite<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  mkdirSync(root, { recursive: true });
+  const release = await acquireLock(root);
+  try {
+    const gen = currentGeneration(root);
+    const con = await freshConnection();
+    try {
+      importGeneration(con, root, gen);
+      const result = await fn(con);
+      const next = gen + 1;
+      const dir = genDir(root, next);
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true }); // leftover of a crash
+      con.query(`EXPORT DATABASE ${sq(dir)} (FORMAT CSV)`);
+      const tmp = join(root, `CURRENT.tmp.${process.pid}`);
+      writeFileSync(tmp, String(next));
+      await renameRetry(tmp, join(root, 'CURRENT'));
+      collectOld(root, next);
+      return result;
+    } finally {
+      con.close();
+    }
+  } finally {
+    release();
+  }
+}
