@@ -91,8 +91,11 @@ TogoBridge (MCPB, local Node process)
    send with bounded concurrency.
 10. **No embedded SPARQL engine and no `SERVICE` federation.** Joins happen
     in DuckDB.
-11. **DuckDB-WASM, in memory, with EXPORT/IMPORT snapshots** (ported from
-    the prototype; see "Known pitfalls").
+11. **DuckDB-WASM with EXPORT/IMPORT snapshots** (ported from the
+    prototype; see "Known pitfalls"). Claude Desktop may run several
+    processes of this server on one workspace, so state is read from disk
+    on every call and mutations go through a workspace lock (specs §6.5).
+    Never trust an in-memory copy of a plan, table or setting across calls.
 12. **No native dependencies.** The `.mcpb` must run on Claude Desktop's
     bundled Node on macOS and Windows 11 without codesigning.
 
@@ -165,8 +168,16 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   adds the Python `uv` server type).
 - **`user_config` `multiple`** works only for `directory` and `file`;
   list settings are comma-separated strings.
-- **MCP Apps in Claude Desktop** ask the user to Allow / Always allow
-  before a view first renders; the user guide must show this step.
+- **MCP Apps views are cached by URI** in Claude Desktop: a changed view
+  under the same `ui://` URI keeps showing the old HTML. Put the package
+  version in view URIs (specs §6.2).
+- **Several server processes**: a view's tool calls can reach another
+  process than the one that answered the model (spike, 2026-11-27).
+- **`.mcpbignore` patterns must be anchored** (`/src/`): an unanchored
+  `src/` also drops `node_modules/**/src/` and the bundle fails to start.
+  `npm run smoke` unzips and starts the bundle; CI runs it.
+- No display-permission prompt appeared for MCPB views on macOS
+  (2026-11-27); do not promise one either way in the user guide.
 - **Native DuckDB in `.mcpb` fails on macOS** (Library Validation refuses
   dylibs signed with another Team ID; ad-hoc re-signing does not help).
   Hence DuckDB-WASM.
@@ -193,4 +204,5 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [ ] Ported `ingest` / `probe` / `summarize` are not registered: they
   return sample values to the model and are reworked into `open_table` /
   `summarize` first.
-- [ ] MCP Apps spike (specs §6.2), XLSX reader choice (specs §4.1).
+- [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
+- [ ] Windows 11 spike run; offline XLSX; two-process DuckDB test (specs §6.5).

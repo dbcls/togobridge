@@ -1,9 +1,11 @@
-# Source TypeScript and tests are excluded from the bundle —
-# only compiled dist/ and runtime node_modules ship.
-src/
-tests/
-*.ts
-!dist/**/*.ts
+# Source TypeScript and tests are excluded from the bundle; only compiled
+# dist/ and runtime node_modules ship. Patterns are anchored with a leading
+# "/": an unanchored `src/` also dropped node_modules/**/src/ (ext-apps keeps
+# its code in dist/src/), and the bundle failed to start (2026-11-27).
+/src/
+/tests/
+/scripts/
+/examples/spike/
 
 # Build artifacts and editor files
 *.tsbuildinfo
@@ -18,9 +20,9 @@ tests/
 .gitignore
 
 # CI / docs that don't need to be in the runtime bundle
-README.md
-CLAUDE.md
-docs/
+/README.md
+/CLAUDE.md
+/docs/
 
 # DuckDB working files
 *.duckdb
@@ -28,4 +30,4 @@ docs/
 
 # Tests / coverage
 coverage/
-vitest.config.ts
+/vitest.config.ts

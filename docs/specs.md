@@ -103,7 +103,7 @@ wrapper around `registerTool` and covered by tests.
   copy, then typed views. Ported from the prototype.
 - XLSX: pure-JS reader (candidate: `exceljs`; evaluate SheetJS licence and
   distribution) → rows → DuckDB. Multi-sheet files ask for a sheet via the
-  column view. Decide in week 1 after the MCP Apps spike.
+  column view. `exceljs` read the spike workbook inside the bundle on macOS; DuckDB's `excel` extension also worked but downloads the extension over the network, so `exceljs` is the default.
 - Files are opened read-only; the raw table is never modified.
 
 ### 4.2 Column roles (deterministic)
@@ -299,30 +299,33 @@ column, distinct items (stored locally), batch layout, rendered query
 template, state (`planned` → `approved` → `running` → `done` /
 `partial` / `failed`). Plans persist in the snapshot.
 
-### 6.2 Confirmation with MCP Apps (primary)
+### 6.2 Confirmation with MCP Apps (decided 2026-11-27)
 
-- `plan_fetch` carries `_meta.ui.resourceUri = "ui://togobridge/confirm.html"`.
-  The view loads the plan through an app-only tool and shows destination,
-  count, the full item list, and the query.
-- `run_plan` has `_meta.ui.visibility: ["app"]`, so only the view can call it.
-- Week-1 spike (仕様書2.2（８）): confirm that Claude Desktop renders `ui://`
-  views from an MCPB server, that app-only tools are hidden from the
-  model, and that data the view fetches through app-only tools does not
-  enter the model context. Record the result in `docs/spike-mcp-apps.md`.
-- State as of 2026-11-26: Claude's developer docs show MCP Apps rendering
-  in Claude Desktop from local stdio servers added through
-  `claude_desktop_config.json` (the official ext-apps examples), with a
-  per-server Allow / Always allow prompt before the first view. MCPB
-  servers are also stdio, so the spike is expected to pass, but no source
-  says so for MCPB explicitly. A public feature request reports that
-  locally configured Streamable HTTP servers fall back to text; that does
-  not apply to stdio. Spike checklist additions: the display permission
-  prompt (the user guide must explain it), whether `ui.domain` is needed
-  for a local server (Claude's format is derived from a server URL, which
-  a local server does not have), and whether the view can call app-only
-  tools before the user has chosen Always allow.
-- Library: `@modelcontextprotocol/ext-apps` (2.0.4 on npm, 2026-11-26),
-  `registerAppTool()` / `registerAppResource()` on the server side.
+The spike (`docs/spike-mcp-apps.md`, macOS) passed: an MCPB server's view
+renders inline in Claude Desktop; tools with `visibility: ["app"]` are
+hidden from the model; data the view fetches through them did not reach
+the model, and Claude Desktop refuses chat calls to a local connector's
+widget tools. No display-permission prompt appeared, and no `ui.domain`
+or CSP entry was needed. Windows 11 and offline XLSX remain to check.
+
+- `plan_fetch` carries `_meta.ui.resourceUri` pointing at a **versioned**
+  view URI, `ui://togobridge/confirm-<package version>.html`. Claude
+  Desktop caches a view by URI, so an unversioned URI keeps serving the
+  old HTML after an update (spike run 4).
+- The view loads the plan through an app-only tool and shows destination,
+  count, the full item list, and the query. `run_plan` has
+  `_meta.ui.visibility: ["app"]`, so only the view can call it.
+- **State lives on disk and is read on every call.** Claude Desktop runs
+  more than one server process for the same extension, and the view's
+  calls can reach a different process than the one that made the plan
+  (spike runs 1 and 4). No in-memory cache of plans, tables or settings
+  may be trusted across calls (§6.5).
+- The guarantee that the model cannot call app-only tools rests on host
+  policy for local connectors; recheck it with each Claude Desktop
+  version used in the trial and record it in the report (仕様書2.4).
+- Library: `@modelcontextprotocol/ext-apps` **1.7.5** (`registerAppTool()`,
+  `registerAppResource()`); 2.x needs MCP SDK v2 and zod 4. The view is one
+  self-contained HTML file built by `scripts/build-ui.mjs`.
 
 ### 6.3 Fallback: separate tools + Claude Desktop approval
 
@@ -339,6 +342,29 @@ timestamp, plan id, destination, query (template + batch index), number
 and list of items, recipe id/version, MIE version, HTTP status, row
 counts. The text of every model-visible tool result is logged too
 (仕様書2.2（８）「LLMに返した要約の内容も記録すること」).
+
+### 6.5 Several server processes (new, from the spike)
+
+Two processes may serve one workspace at the same time. Consequences:
+
+- Plans, manifests and the send log are files; each call reads them.
+  Writes are atomic (temp file + rename); the send log is append-only.
+- DuckDB: the prototype design (one in-memory database, debounced
+  snapshot export) loses writes when two processes export. Proposal: each
+  mutating tool call takes a workspace lock file, imports the snapshot,
+  changes it, exports it and releases the lock; read-only calls import
+  without the lock. Measured import/export times in the prototype
+  (90 to 410 ms for 10K rows) fit the 5,000-row target. To confirm with
+  a two-process test before `open_table` is written.
+
+### 6.6 Paths TogoBridge cannot control (user guide, 仕様書2.3.3)
+
+Besides chat input and other extensions opening the original file
+(仕様書2.2（８）), the spike showed two more: an agent with shell or file
+access can read the workspace (plans, snapshot, exports), and computer use
+can read the view from a screenshot. The user guide asks users to run
+TogoBridge in chats without computer use or connected folders; plans
+keep item lists on disk only until they are executed or discarded.
 
 ## 7. Settings (`manifest.json` `user_config`)
 
@@ -420,4 +446,5 @@ used in the MCP Apps spike.
 4. ~~HGNC alias source~~: resolved, HGNC REST (§5.4). ~~Compound names~~: resolved, `chembl/molecule_name_resolve`.
 5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
 6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
-7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). MCP Apps from an MCPB server: likely (local stdio servers render in Claude Desktop) but confirm in the week-1 spike (§6.2).
+7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11 to check.
+8. Multi-process DuckDB (§6.5): confirm the lock-and-snapshot-per-call proposal with a two-process test.
