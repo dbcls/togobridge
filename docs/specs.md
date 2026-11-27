@@ -79,7 +79,8 @@ tool to call (prototype lesson). App-only tools are hidden from the model.
 | Tool | Visibility | Purpose | Returns to model |
 |---|---|---|---|
 | `open_table` | model | ingest + probe; opens column view | table name, rows, per-column role + evidence |
-| `set_column_roles` | app; model in fallback | confirm/edit roles | updated roles |
+| `get_columns` | app | manifest with sample values, for the column view | (view only) |
+| `set_column_roles` | app | confirm/edit roles; the view passes the result to the model context | names and roles |
 | `list_recipes` | model | available steps for a column's ID type | recipe ids, titles, parameters |
 | `plan_fetch` | model | build a plan; opens send view | plan id, destination, n items |
 | `run_plan` | app; separate model tool in fallback | execute a confirmed plan | n ok / failed / pending |

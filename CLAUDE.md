@@ -203,9 +203,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   examples, CI, MCPB packaging; `settings.ts`, `tools/result.ts`,
   `list_work`. Tests pass; `npm run pack` builds `togobridge.mcpb`.
 - [x] Licence: MIT, copyright DBCLS (`LICENSE`).
-- [ ] Ported `ingest` / `probe` / `summarize` are not registered: they
-  return sample values to the model and are reworked into `open_table` /
-  `summarize` first.
+- [ ] Ported `summarize` (`audit/`, still on `db/duck.ts`) is not
+  registered; rework it on `db/store.ts` without values to the model.
 - [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
 - [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
+- [x] `open_table` (CSV/TSV incl. Shift_JIS, XLSX via exceljs; deterministic roles in `table/classify.ts`), column view `ui/columns.html` with app-only `get_columns` / `set_column_roles`, `list_work` on `db/store.ts`. Leak tests in `tests/open_table.test.ts`.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "togobridge",
   "display_name": "TogoBridge",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "手元の Excel / CSV の表に、RDF Portal などの公共データを結合します。表の値は手元から出しません。",
   "long_description": "TogoBridge reads a researcher's own Excel/CSV/TSV table on this computer, fetches public attributes (ChEMBL, UniProt, Reactome, TogoVar via RDF Portal and related services) after the user confirms what will be sent, joins them locally in DuckDB, and returns only short summaries to Claude. Trial version for DBCLS.",
   "author": {
@@ -27,8 +27,12 @@
   },
   "tools": [
     {
+      "name": "open_table",
+      "description": "手元の Excel / CSV / TSV を読み込み、列の役割を判定して確認画面を開きます（値はモデルに返しません）。"
+    },
+    {
       "name": "list_work",
-      "description": "作業中の表の一覧（名前と行数）を返します。"
+      "description": "作業中の表の名前、行数、列の役割が確定済みかを返します。"
     }
   ],
   "user_config": {

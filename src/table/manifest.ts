@@ -1,78 +1,80 @@
-// Ported from togobench v0.1.0 (MIT): src/manifest.ts
+// Adapted from togobench v0.1.0 (MIT): src/manifest.ts
 /**
- * Per-table column manifest — the YAML document the `probe` tool writes.
+ * Per-table column manifest (docs/specs.md §4.2): the single source of
+ * truth for column roles. One YAML file per table in
+ * ${WORKSPACE}/manifests/, written atomically (temp file + rename) because
+ * several server processes may share the workspace (§6.5).
  *
- * Spec reference: docs/specs.md §2.2 "Data ingestion and automatic structuring".
- * In the spec the manifest is the single source of truth for column semantics;
- * v0.1 ships only the Probe stage, so most fields (database, quantity, unit,
- * ontology_match) remain optional until later stages (Ground, Synthesize)
- * land. The Frictionless / CSVW JSON-LD interop is also deferred.
- *
- * On-disk location: ${WORKSPACE}/manifests/<table_name>.yaml
+ * Only columns the user has confirmed as `identifier` or `name`, and that
+ * are not excluded by the `excluded_columns` setting, may ever be sent
+ * (CLAUDE.md hard rule 7): see `sendableColumns()`.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+
 import { getManifestsDir } from '../workspace.js';
-
-export type ColumnRole =
-  | 'identifier'
-  | 'measurement'
-  | 'categorical'
-  | 'opaque'
-  | 'unknown';
-
-export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW';
+import type { ColumnKind, ColumnRole, Confidence } from './classify.js';
 
 export interface ColumnEntry {
   name: string;
   role: ColumnRole;
+  kind?: ColumnKind;
   confidence: Confidence;
-  /** Free-text justification — what the probe saw that produced this role. */
+  /** Counts and ratios only; shown to the model. */
   evidence: string;
-  /** Populated when role=identifier and a known regex matched (e.g. "uniprot"). */
-  database?: string;
-  /** Sample of distinct values seen, for human review. */
-  sample_values?: string[];
-  // The following fields are placeholders for later stages of the pipeline
-  // (Ground / Synthesize). The probe leaves them undefined.
-  quantity?: string;
-  unit?: string;
-  ontology_match?: string;
-  na_values?: string[];
+  n_nonmissing: number;
+  n_distinct: number;
+  /** For the column view only. Never present for measurement columns. */
+  samples?: string[];
+  /** Listed in the `excluded_columns` setting: never sent, whatever the role. */
+  excluded: boolean;
 }
 
 export interface Manifest {
-  table_name: string;
-  /** ISO-8601 timestamp at which the probe ran. */
-  probed_at: string;
+  table: string;
+  source: { path: string; file_name: string; format: 'csv' | 'tsv' | 'xlsx'; sheet?: string; encoding?: string };
   n_rows: number;
-  /** Number of rows actually sampled when computing per-column stats. */
-  n_sampled: number;
+  created_at: string;
+  /** True once the user has confirmed the roles in the column view. */
+  confirmed: boolean;
+  confirmed_at?: string;
   columns: ColumnEntry[];
 }
 
-function manifestPath(dir: string, tableName: string): string {
-  return join(dir, `${tableName}.yaml`);
+function pathFor(dir: string, table: string): string {
+  return join(dir, `${table}.yaml`);
 }
 
-/** Read a stored manifest for `tableName`. Returns null if none has been written yet. */
-export async function readManifest(tableName: string): Promise<Manifest | null> {
+export async function readManifest(table: string): Promise<Manifest | null> {
   const dir = await getManifestsDir();
   try {
-    const text = await readFile(manifestPath(dir, tableName), 'utf8');
-    return parseYaml(text) as Manifest;
-  } catch (err: unknown) {
+    return parseYaml(await readFile(pathFor(dir, table), 'utf8')) as Manifest;
+  } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
 }
 
-/** Persist a manifest as YAML. Overwrites any existing manifest for this table. */
-export async function writeManifest(manifest: Manifest): Promise<string> {
+export async function writeManifest(m: Manifest): Promise<void> {
   const dir = await getManifestsDir();
-  const path = manifestPath(dir, manifest.table_name);
-  await writeFile(path, stringifyYaml(manifest), 'utf8');
-  return path;
+  // Measurement columns never carry samples, whatever the caller passed.
+  const clean: Manifest = {
+    ...m,
+    columns: m.columns.map((c) => {
+      if (c.role !== 'measurement') return c;
+      const { samples: _drop, ...rest } = c;
+      return rest;
+    }),
+  };
+  const tmp = `${pathFor(dir, m.table)}.tmp.${process.pid}.${Date.now()}`;
+  await writeFile(tmp, stringifyYaml(clean), 'utf8');
+  await rename(tmp, pathFor(dir, m.table));
+}
+
+/** Columns whose values may leave the machine (hard rule 7). */
+export function sendableColumns(m: Manifest): ColumnEntry[] {
+  if (!m.confirmed) return [];
+  return m.columns.filter((c) => (c.role === 'identifier' || c.role === 'name') && !c.excluded);
 }

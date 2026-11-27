@@ -1,99 +1,196 @@
-// Ported from togobench v0.1.0 (MIT): src/tools/ingest.ts
 /**
- * `ingest` tool — load a TSV/CSV/XLSX file into a DuckDB table.
+ * Read a user's CSV/TSV/XLSX file into a DuckDB table (docs/specs.md §4.1).
  *
- * This is the only tool with a real implementation in the skeleton. It
- * exercises the DuckDB layer and proves that the toolchain (npm install →
- * tsc → mcpb pack → Claude Desktop) is end-to-end functional.
+ * - The original file is only read (CLAUDE.md hard rule 8).
+ * - Every column is stored as VARCHAR; roles and types come from the
+ *   manifest, not from DuckDB's guesses.
+ * - Non-UTF-8 text (Shift_JIS from Japanese Excel, for example) and XLSX
+ *   are converted to a UTF-8 CSV in ${WORKSPACE}/tmp/ first; that copy is
+ *   removed before returning.
+ * - The write goes through src/db/store.ts (several processes, §6.5).
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import {
-  markDirty,
-  runStatement,
-  safeIdentifier,
-  selectRows,
-  sqlString,
-} from '../db/duck.js';
+import { randomBytes } from 'node:crypto';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, join } from 'node:path';
 
-const inputSchema = {
-  path: z
-    .string()
-    .describe('Absolute path to the input file (.tsv, .csv, or .xlsx).'),
-  table_name: z
-    .string()
-    .describe(
-      'DuckDB table name to create. Must match /^[A-Za-z_][A-Za-z0-9_]*$/.',
-    ),
-  delimiter: z
-    .enum(['\t', ','])
-    .default('\t')
-    .describe('Column delimiter for TSV/CSV. Ignored for XLSX.'),
-  na_values: z
-    .array(z.string())
-    .default(['N.D.', 'N/A', 'NA', 'na', ''])
-    .describe('Strings to convert to NULL.'),
-};
+import ExcelJS from 'exceljs';
 
-export function registerIngest(server: McpServer): void {
-  server.registerTool(
-    'ingest',
-    {
-      title: 'Ingest TSV/CSV/XLSX',
-      description:
-        'Load a tab-separated, comma-separated, or Excel file into a ' +
-        'DuckDB table. Maps user-specified literal strings (e.g. "N.D.") ' +
-        'to NULL. Returns row count and basic column profile.',
-      inputSchema,
-    },
-    async ({ path, table_name, delimiter, na_values }) => {
-      const safe = safeIdentifier(table_name);
+import { withWrite, type Connection } from '../db/store.js';
+import { getStoreDir, getTmpDir } from '../workspace.js';
 
-      // Build DuckDB nullstr list. read_csv accepts an array of strings.
-      const naList = na_values.map((s) => sqlString(s)).join(', ');
+export class IngestError extends Error {}
 
-      const lower = path.toLowerCase();
-      if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
-        // Requires DuckDB excel extension. Lazy-loaded.
-        await runStatement(`INSTALL excel; LOAD excel;`);
-        await runStatement(`
-          CREATE OR REPLACE TABLE ${safe} AS
-          SELECT * FROM read_xlsx(${sqlString(path)})
-        `);
-      } else {
-        await runStatement(`
-          CREATE OR REPLACE TABLE ${safe} AS
-          SELECT * FROM read_csv(
-            ${sqlString(path)},
-            delim=${sqlString(delimiter)},
-            header=true,
-            nullstr=[${naList}],
-            all_varchar=true
-          )
-        `);
+export interface IngestResult {
+  table: string;
+  format: 'csv' | 'tsv' | 'xlsx';
+  sheet?: string;
+  /** Other non-empty sheets, for the model to offer (names only). */
+  other_sheets?: string[];
+  encoding?: string;
+  n_rows: number;
+  columns: string[];
+  /** Up to SAMPLE_ROWS values per column, for classification only. */
+  sample: Record<string, Array<string | null>>;
+}
+
+const SAMPLE_ROWS = 2000;
+const MAX_FILE_BYTES = 200 * 1024 * 1024;
+
+export function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+function sqlString(s: string): string {
+  return `'${s.replace(/'/g, "''")}'`;
+}
+
+export function tableNameFor(fileName: string, taken: ReadonlySet<string>): string {
+  let base = basename(fileName, extname(fileName))
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 40);
+  if (base.length === 0) base = 'table';
+  if (/^[0-9]/.test(base)) base = `t_${base}`;
+  let name = base;
+  for (let i = 2; taken.has(name); i++) name = `${base}_${i}`;
+  return name;
+}
+
+function excelValueToString(v: ExcelJS.CellValue): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (typeof v === 'string') return v;
+  if (v instanceof Date) return v.toISOString().replace(/T00:00:00\.000Z$/, '');
+  if (typeof v === 'object') {
+    if ('richText' in v) return v.richText.map((t) => t.text).join('');
+    if ('result' in v) return excelValueToString((v as { result?: ExcelJS.CellValue }).result ?? null);
+    if ('text' in v) return String((v as { text: unknown }).text);
+    if ('error' in v) return '';
+  }
+  return String(v);
+}
+
+function csvField(s: string): string {
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+async function xlsxToCsv(path: string, sheet: string | undefined, out: string): Promise<{ sheet: string; others: string[] }> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(path);
+  const nonEmpty = wb.worksheets.filter((ws) => ws.actualRowCount > 0);
+  if (nonEmpty.length === 0) throw new IngestError('Excel ファイルに値のあるシートがありません。');
+  const ws = sheet === undefined ? nonEmpty[0] : nonEmpty.find((w) => w.name === sheet);
+  if (!ws) throw new IngestError(`シート「${sheet}」が見つかりません。`);
+  const width = ws.actualColumnCount;
+  const lines: string[] = [];
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const cells: string[] = [];
+    for (let c = 1; c <= width; c++) cells.push(csvField(excelValueToString(row.getCell(c).value)));
+    lines.push(cells.join(','));
+  });
+  await writeFile(out, lines.join('\n') + '\n', 'utf8');
+  return { sheet: ws.name, others: nonEmpty.filter((w) => w !== ws).map((w) => w.name) };
+}
+
+/** Returns null when the bytes are valid UTF-8 without BOM (read in place). */
+function decodeIfNeeded(buf: Buffer): { text: string; encoding: string } | null {
+  const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    return hasBom ? { text: text.replace(/^﻿/, ''), encoding: 'utf-8 (BOM)' } : null;
+  } catch {
+    return { text: new TextDecoder('shift_jis').decode(buf), encoding: 'shift_jis' };
+  }
+}
+
+function existingTables(con: Connection): Set<string> {
+  const rows = con.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'`).toArray();
+  return new Set(rows.map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['table_name'])));
+}
+
+export async function ingestFile(path: string, opts: { sheet?: string } = {}): Promise<IngestResult> {
+  if (!isAbsolute(path)) throw new IngestError('ファイルは絶対パスで指定してください。');
+  let size: number;
+  try {
+    const st = await stat(path);
+    if (!st.isFile()) throw new IngestError('指定されたパスはファイルではありません。');
+    size = st.size;
+  } catch (e) {
+    if (e instanceof IngestError) throw e;
+    throw new IngestError('ファイルが見つからないか、読めません。');
+  }
+  if (size > MAX_FILE_BYTES) throw new IngestError('ファイルが大きすぎます（200 MB まで）。');
+
+  const ext = extname(path).toLowerCase();
+  const format: IngestResult['format'] | null =
+    ext === '.csv' ? 'csv' : ext === '.tsv' || ext === '.tab' ? 'tsv' : ext === '.xlsx' ? 'xlsx' : null;
+  if (!format) {
+    throw new IngestError(
+      ext === '.xls'
+        ? '古い Excel 形式（.xls）は読めません。Excel で .xlsx として保存し直してください。'
+        : '読めるのは .csv、.tsv、.xlsx のファイルです。',
+    );
+  }
+
+  const tmpDir = await getTmpDir();
+  const tmp = join(tmpDir, `in-${process.pid}-${randomBytes(4).toString('hex')}.csv`);
+  let readPath = path;
+  let sheet: string | undefined;
+  let others: string[] | undefined;
+  let encoding: string | undefined;
+  try {
+    if (format === 'xlsx') {
+      const r = await xlsxToCsv(path, opts.sheet, tmp);
+      sheet = r.sheet;
+      others = r.others;
+      readPath = tmp;
+    } else {
+      const decoded = decodeIfNeeded(await readFile(path));
+      if (decoded) {
+        await writeFile(tmp, decoded.text, 'utf8');
+        encoding = decoded.encoding;
+        readPath = tmp;
       }
+    }
+    const delim = format === 'tsv' ? '\t' : ',';
+    const fileName = basename(path);
 
-      markDirty();
-      const counts = await selectRows(`SELECT COUNT(*) AS n FROM ${safe}`);
-      const n = Number(counts[0]?.['n'] ?? 0);
-
-      const cols = await selectRows(`
-        SELECT column_name, data_type
-        FROM information_schema.columns
-        WHERE table_name = ${sqlString(safe)}
-        ORDER BY ordinal_position
-      `);
-
-      const summary = [
-        `ingested ${n} rows into table "${safe}"`,
-        `columns:`,
-        ...cols.map((c) => `  - ${c['column_name']} : ${c['data_type']}`),
-      ].join('\n');
-
-      return {
-        content: [{ type: 'text', text: summary }],
-      };
-    },
-  );
+    return await withWrite(await getStoreDir(), (con) => {
+      const table = tableNameFor(fileName, existingTables(con));
+      con.query(
+        `CREATE TABLE ${quoteIdent(table)} AS SELECT * FROM read_csv(${sqlString(readPath)}, ` +
+          `header = true, all_varchar = true, delim = ${sqlString(delim)}, quote = '"', ` +
+          `null_padding = true, ignore_errors = false)`,
+      );
+      const cols = con
+        .query(
+          `SELECT column_name FROM information_schema.columns WHERE table_name = ${sqlString(table)} ORDER BY ordinal_position`,
+        )
+        .toArray()
+        .map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['column_name']));
+      const n = Number(con.query(`SELECT COUNT(*) AS n FROM ${quoteIdent(table)}`).toArray()[0].toJSON()['n']);
+      const rows = con
+        .query(`SELECT * FROM ${quoteIdent(table)} LIMIT ${SAMPLE_ROWS}`)
+        .toArray()
+        .map((r: { toJSON(): Record<string, unknown> }) => r.toJSON());
+      const sample: Record<string, Array<string | null>> = {};
+      for (const c of cols) sample[c] = rows.map((r: Record<string, unknown>) => (r[c] === null || r[c] === undefined ? null : String(r[c])));
+      const result: IngestResult = { table, format, n_rows: n, columns: cols, sample };
+      if (sheet !== undefined) result.sheet = sheet;
+      if (others && others.length > 0) result.other_sheets = others;
+      if (encoding !== undefined) result.encoding = encoding;
+      return result;
+    });
+  } catch (e) {
+    if (e instanceof IngestError) throw e;
+    const msg = (e as Error).message ?? String(e);
+    console.error('[TogoBridge] ingest failed:', msg);
+    throw new IngestError('ファイルを表として読み込めませんでした（区切り文字や引用符の不整合の可能性があります）。');
+  } finally {
+    await rm(tmp, { force: true });
+  }
 }

@@ -1,6 +1,6 @@
 {
   "name": "togobridge",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Local MCP server (MCPB) that joins a researcher's own Excel/CSV table with RDF Portal data on their machine; only short summaries reach the model.",
   "type": "module",
   "main": "dist/index.js",
@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "build": "tsc",
+    "build": "tsc && node scripts/build-ui.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "validate": "node_modules/.bin/mcpb validate manifest.json",
@@ -33,7 +33,9 @@
   "license": "MIT",
   "dependencies": {
     "@duckdb/duckdb-wasm": "^1.33.1-dev45.0",
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "exceljs": "^4.4.0",
     "yaml": "^2.5.0",
     "zod": "^3.23.0"
   },

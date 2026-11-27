@@ -3,8 +3,8 @@
  * Workspace and runtime configuration.
  *
  * The workspace directory is where TogoBridge persists state:
- *   ${WORKSPACE}/togobridge-snapshot/    — DuckDB EXPORT DATABASE snapshot
- *                                          (schema.sql + load.sql + per-table CSV)
+ *   ${WORKSPACE}/db/                     — DuckDB snapshot generations (src/db/store.ts)
+ *   ${WORKSPACE}/tmp/                    — short-lived converted copies of input files
  *   ${WORKSPACE}/manifests/<table>.yaml  — per-table column manifests (docs/specs.md §4.2)
  *   ${WORKSPACE}/plans/                  — fetch plans (§6.1)
  *   ${WORKSPACE}/sendlog/                — append-only send log (§6.4)
@@ -54,6 +54,16 @@ async function subdir(name: string): Promise<string> {
   const dir = join(await getWorkspaceDir(), name);
   await mkdir(dir, { recursive: true });
   return dir;
+}
+
+/** DuckDB snapshot generations managed by src/db/store.ts (§6.5). */
+export function getStoreDir(): Promise<string> {
+  return subdir('db');
+}
+
+/** Short-lived files (converted CSV copies); removed after use. */
+export function getTmpDir(): Promise<string> {
+  return subdir('tmp');
 }
 
 /** Fetch plans (one JSON per plan) and per-plan item lists. */

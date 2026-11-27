@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- `open_table`: reads .csv, .tsv and .xlsx (Shift_JIS CSV converted),
+  classifies each column deterministically (identifier, name, measurement,
+  categorical; column-name hints, censored values such as `<10`,
+  integer IDs only with a name hint) and opens the column view. The model
+  receives column names, roles, counts and ratios only.
+- Column view (MCP Apps, versioned URI) with app-only `get_columns` and
+  `set_column_roles`; only confirmed identifier and name columns that are
+  not excluded can ever be sent.
+- `src/db/store.ts`: multi-process-safe snapshots (lock + generations);
+  `list_work` now shows whether roles are confirmed.
 - Repository skeleton: build, test, MCPB packaging and CI, ported from the
   TogoBench prototype v0.1.0 (DuckDB-WASM with snapshot persistence,
   workspace layout, CSV ingest, column-role probe, audit and summary
