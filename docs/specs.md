@@ -126,27 +126,42 @@ Roles: `identifier` (with `id_type`), `name` (free text to resolve),
 
 ## 5. Recipes
 
-### 5.1 Location and distribution
+### 5.1 Location and distribution (revised 2026-11-27)
 
-Recipes live in the TogoMCP repository (`recipes/*.yaml`), are tested and
-drift-monitored there, and are published as a static index
-(`recipes/index.json`: id, version, sha256, file URL) by the TogoMCP
-deployment. TogoBridge fetches the index at startup, verifies hashes,
-caches them in the workspace, and falls back to a copy bundled in the
-`.mcpb`. Fetching recipes carries no user data and is not logged as a send.
+**TogoMCP is not modified.** The dependency is one-way: TogoBridge reads
+TogoMCP's published MIE files; TogoMCP does not know TogoBridge exists.
+Agreed with DBCLS (山本さん, 2026-11-27) as a deviation from 仕様書2.1.2, to be
+explained in the report (仕様書2.4):
 
-Preferred: a `custom_route` on the TogoMCP server (`/recipes/index.json`,
-next to the existing `/health` and `/` routes), so recipes ship in the
-same release as the MIE files they reference. Alternative: attach a
-recipe bundle to the GitHub Release that `package-skills.yml` already
-creates for each tag. Decide with DBCLS. (TogoMCP deployment note: a new
-env var must also be added to the `deploy.sh` forwarding list.)
+| 仕様書2.1.2 says | TogoBridge does | Why |
+|---|---|---|
+| recipes in the TogoMCP repository | `recipes/*.yaml` in this repository | MIE authoring (mie-generator) must not be constrained by recipes |
+| distributed from TogoMCP | `recipes/bundle.json` built here and shipped in the `.mcpb` | no TogoMCP server or deployment change |
+| execution examples in TogoMCP's drift monitoring | scheduled workflow here, against TogoMCP `main`; failures open an issue in this repository | MIE edits never fail because of a recipe; recipe repair is TogoBridge's job |
+| reference verified MIE examples, do not copy SPARQL | kept: recipes reference MIE examples by id | (unchanged) |
+
+- Build: `scripts/build-recipes` fetches the MIE files of a **pinned TogoMCP
+  tag** (raw GitHub), resolves each recipe, applies the batch transforms
+  (§5.2) and writes `recipes/bundle.json` with the referenced query's
+  sha256 and the tag. Bumping the tag is a deliberate TogoBridge change.
+- Weekly drift job: the same build against TogoMCP `main`, then a live run
+  of every recipe's test items; differences or empty results open an issue.
+- MIE examples are used **as published**. Turning an example into a batch
+  query (replace a fixed anchor IRI with a variable plus `VALUES`, add the
+  variable to SELECT, drop `LIMIT`) is a build-time transform here, checked
+  by running the transformed query with the example's own anchor and
+  comparing with the example's `verified:` block. Where no example fits
+  (e.g. Reactome pathways per protein as rows), the recipe waits until the
+  MIE author adds an example for its own sake, or is dropped.
 
 ### 5.2 Recipe format
 
-**Decided 2026-11-27; the authoritative text is TogoMCP
-`togo_mcp/data/docs/recipe_spec.md` (branch `feat/recipes`).** Where the
-draft below differs, recipe_spec.md wins. Main decisions:
+**Superseded 2026-11-27 by §5.1 (TogoMCP untouched).** The TogoMCP branch
+`feat/recipes` described below was not merged; the format moves to
+`docs/recipe_spec.md` in this repository with these changes: no MIE
+rewrites and no `recipe_queries:` block (batch shape by build-time
+transform), query sha256 instead of MIE file sha256, TogoMCP pinned by
+tag. Earlier decisions, for history:
 
 - TogoBridge reads only the generated `bundle.json` (queries inlined, MIE
   file sha256 pinned, entry sha256); it never parses MIE files.
