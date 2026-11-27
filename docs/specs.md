@@ -414,7 +414,7 @@ used in the MCP Apps spike.
 
 ## 12. Open questions
 
-1. Repository owner (dbcls org, or `arkinjo/togobridge` then transfer).
+1. ~~Repository owner~~: resolved, `dbcls/togobridge` (created as `arkinjo/togobridge`, transferred 2026-11-27).
 2. Recipe index hosting (§5.1).
 3. ~~Stable IDs on MIE SPARQL examples~~: resolved, MIE v3 examples have `id`.
 4. ~~HGNC alias source~~: resolved, HGNC REST (§5.4). ~~Compound names~~: resolved, `chembl/molecule_name_resolve`.
