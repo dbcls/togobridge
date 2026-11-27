@@ -367,8 +367,10 @@ Two processes may serve one workspace at the same time. Consequences:
   Cost at the size target (5,000-row table, 5,000-row resolution table,
   20,000-row 1:N enrichment): read 60 ms, small write 73 ms, write with a
   20,000-row join 125 ms (medians); first call about 1.1 s (WASM init).
-  To repeat on macOS and Windows 11 (Windows rename semantics: retried on
-  EPERM/EBUSY).
+  macOS (2026-11-27, Node 22.14, 30 + 30 writes): same outcome. The
+  prototype design kept 30 of 60 (second process crashed with
+  `ENOTEMPTY`); `store.ts` kept 60 of 60, median 27 ms per write. To repeat
+  on Windows 11 (rename semantics differ: retried on EPERM/EBUSY).
 - Tools move from `duck.ts` (`runStatement` / `markDirty`) to
   `withRead` / `withWrite` as they are rewritten; `duck.ts` stays only
   for the ported tests until then.
@@ -463,4 +465,4 @@ used in the MCP Apps spike.
 5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
 6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
 7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11 to check.
-8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); repeat the test on macOS and Windows 11.
+8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); checked on Linux and macOS, Windows 11 to do.

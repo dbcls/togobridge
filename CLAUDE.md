@@ -208,4 +208,4 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   `summarize` first.
 - [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
 - [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
-- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on macOS and Windows 11.
+- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
