@@ -142,7 +142,28 @@ recipe bundle to the GitHub Release that `package-skills.yml` already
 creates for each tag. Decide with DBCLS. (TogoMCP deployment note: a new
 env var must also be added to the `deploy.sh` forwarding list.)
 
-### 5.2 Recipe format (draft)
+### 5.2 Recipe format
+
+**Decided 2026-11-27; the authoritative text is TogoMCP
+`togo_mcp/data/docs/recipe_spec.md` (branch `feat/recipes`).** Where the
+draft below differs, recipe_spec.md wins. Main decisions:
+
+- TogoBridge reads only the generated `bundle.json` (queries inlined, MIE
+  file sha256 pinned, entry sha256); it never parses MIE files.
+- Binding information (variable, term, `key_regex`) lives in the recipe, not
+  in the MIE file. Examples are rewritten in place only when the teaching is
+  unchanged (`uniprot/go_label_pin` done: +~60 characters served). Queries
+  only recipes need go to the MIE `recipe_queries:` block (MIE v3 §3.7),
+  which `get_MIE_file` strips. Served MIE size stays essentially flat.
+- The binder (`recipes_lib.bind` / `src/recipes/bind.ts`) replaces the
+  items of one `VALUES ?var {}` block; every item must full-match the
+  recipe's `input.pattern`. `bif_or` is reserved.
+- Checks: `build_recipes.py --check` (offline) and `check_recipes.py`
+  (live, every recipe's `test_items`) in TogoMCP's `mie-drift.yml`.
+- First recipe: `uniprot_go_terms` (live check: P01308 70 rows, P69905 21).
+
+Draft (kept for history):
+
 
 ```yaml
 id: uniprot_go_terms
