@@ -1,0 +1,71 @@
+// Live check of recipes (docs/recipe_spec.md §5).
+//   node scripts/check-recipes.mjs [--bundle recipes/bundle.json] [--json out.json]
+// For every SPARQL step:
+//   1. the batch query with the MIE example's own anchor (as built) must
+//      reproduce the example's verified: result (transform preserved meaning);
+//   2. bound to the recipe's test_items, every item must return >= 1 row.
+// Network failures (5xx, timeouts) are NET-FAIL and do not count as failures.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bindValues } from '../dist/recipes/bind.js';
+
+const args = process.argv.slice(2);
+const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+const bundle = JSON.parse(readFileSync(opt('--bundle', 'recipes/bundle.json'), 'utf8'));
+
+async function run(endpoint, query) {
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', 'User-Agent': 'togobridge-check-recipes' },
+    body: new URLSearchParams({ query }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!r.ok) { const e = new Error(`HTTP ${r.status}`); e.status = r.status; throw e; }
+  return (await r.json()).results.bindings;
+}
+
+function verifiedOk(v, n) {
+  const tol = v.tolerance ?? 0;
+  if (typeof v.row_count === 'number') return Math.abs(n - v.row_count) <= Math.max(tol * v.row_count, 0);
+  if (typeof v.min_rows === 'number') return n >= v.min_rows;
+  return n > 0;
+}
+
+const results = [];
+let failed = 0, net = 0;
+for (const r of bundle.recipes) {
+  for (const [i, s] of r.steps.entries()) {
+    if (s.type !== 'sparql') continue;
+    const label = `${r.id} step ${i}`;
+    try {
+      const own = await run(s.endpoint, s.query);
+      const ok1 = verifiedOk(s.example_verified, own.length);
+      const bound = bindValues(s.query, s.bind.variable, s.bind.term, r.test_items, r.input.pattern);
+      const rows = await run(s.endpoint, bound);
+      const key = new RegExp(`^(?:${s.bind.key_regex})$`);
+      const per = {};
+      for (const b of rows) {
+        const m = key.exec(b[s.bind.variable]?.value ?? '');
+        if (m?.groups?.item) per[m.groups.item] = (per[m.groups.item] ?? 0) + 1;
+      }
+      const missing = r.test_items.filter((t) => !per[t]);
+      const ok = ok1 && missing.length === 0;
+      if (!ok) failed++;
+      results.push({ recipe: r.id, step: i, ok, example_rows: own.length, example_verified: s.example_verified, per_item: per, missing });
+      console.log(`${ok ? '✓' : '✗'} ${label}: example anchor ${own.length} rows (verified ${JSON.stringify(s.example_verified)}); test items ${JSON.stringify(per)}${missing.length ? `; missing ${missing}` : ''}`);
+    } catch (e) {
+      if ((e.status ?? 500) >= 500 || e.name === 'TimeoutError' || e.name === 'AbortError' || e.cause) {
+        net++;
+        results.push({ recipe: r.id, step: i, net_fail: String(e.message ?? e) });
+        console.log(`? ${label}: NET-FAIL ${e.message ?? e}`);
+      } else {
+        failed++;
+        results.push({ recipe: r.id, step: i, ok: false, error: String(e.message ?? e) });
+        console.log(`✗ ${label}: ${e.message ?? e}`);
+      }
+    }
+  }
+}
+console.log(`RECIPE CHECK (TogoMCP ${bundle.togomcp_ref}): ${results.length - failed - net} ok, ${failed} failed, ${net} net-fail`);
+const jsonOut = opt('--json');
+if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ togomcp_ref: bundle.togomcp_ref, failed, net, results }, null, 2));
+process.exit(failed ? 1 : 0);

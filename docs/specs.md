@@ -140,7 +140,8 @@ explained in the report (仕様書2.4):
 | execution examples in TogoMCP's drift monitoring | scheduled workflow here, against TogoMCP `main`; failures open an issue in this repository | MIE edits never fail because of a recipe; recipe repair is TogoBridge's job |
 | reference verified MIE examples, do not copy SPARQL | kept: recipes reference MIE examples by id | (unchanged) |
 
-- Build: `scripts/build-recipes` fetches the MIE files of a **pinned TogoMCP
+- Format: `docs/recipe_spec.md` (implemented 2026-11-27).
+- Build: `scripts/build-recipes.mjs` fetches the MIE files of a **pinned TogoMCP
   tag** (raw GitHub), resolves each recipe, applies the batch transforms
   (§5.2) and writes `recipes/bundle.json` with the referenced query's
   sha256 and the tag. Bumping the tag is a deliberate TogoBridge change.

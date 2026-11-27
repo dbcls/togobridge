@@ -1,0 +1,243 @@
+/**
+ * Build-time recipe resolution (docs/recipe_spec.md §3). Not used by the
+ * server at run time: scripts/build-recipes.mjs calls it with MIE files read
+ * from a pinned TogoMCP ref and writes recipes/bundle.json.
+ *
+ * MIE examples are used as published. The batch transforms below turn an
+ * example into a query over many items; TogoMCP is never modified.
+ */
+
+import { createHash } from 'node:crypto';
+import { parse as parseYaml } from 'yaml';
+
+import { KIND_LABEL_JA, type ColumnKind } from '../table/classify.js';
+import { BindError, bindValues, fullMatch, valuesItems } from './bind.js';
+import {
+  BUNDLE_SPEC,
+  RECIPE_SPEC,
+  type Bundle,
+  type BundleRecipe,
+  type BundleSparqlStep,
+  type RecipeSource,
+  type SourceSparqlStep,
+} from './types.js';
+
+export class RecipeError extends Error {}
+
+const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+const PREFIX_DECL = /^\s*PREFIX\s+([A-Za-z][\w.-]*)\s*:\s*(<[^>]+>)/gim;
+
+function prefixes(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const [, p, iri] of text.matchAll(PREFIX_DECL)) if (p && iri && !m.has(p)) m.set(p, iri);
+  return m;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Expand `pfx:local` to `<iri>` with the given prefixes; other tokens unchanged. */
+export function expand(token: string, pfx: Map<string, string>): string {
+  const m = /^([A-Za-z][\w.-]*):(\S*)$/.exec(token);
+  if (m && m[1] && pfx.has(m[1])) return `<${pfx.get(m[1])!.slice(1, -1)}${m[2] ?? ''}>`;
+  return token;
+}
+
+/**
+ * Turn a fixed anchor term into `?variable` with a `VALUES` block holding the
+ * original anchor, and make sure the variable is selected. Refuses queries
+ * whose shape this cannot handle safely (aggregates, SELECT *-less forms).
+ */
+export function anchorToValues(query: string, anchor: string, variable: string): string {
+  if (/\bGROUP\s+BY\b/i.test(query)) throw new RecipeError('cannot batch an aggregate query (GROUP BY)');
+  const tokenRe = new RegExp(`(?<![\\w:/#<?.-])${escapeRe(anchor)}(?![\\w-])`, 'g');
+  const uses = query.match(tokenRe)?.length ?? 0;
+  if (uses === 0) throw new RecipeError(`anchor ${anchor} not found in the example`);
+  let q = query.replace(tokenRe, `?${variable}`);
+  const where = /\bWHERE\s*\{/i.exec(q);
+  if (!where) throw new RecipeError('no WHERE { in the example');
+  const at = where.index + where[0].length;
+  q = `${q.slice(0, at)}\n  VALUES ?${variable} { ${anchor} }${q.slice(at)}`;
+  return ensureSelected(q, variable);
+}
+
+export function ensureSelected(query: string, variable: string): string {
+  const sel = /\bSELECT\s+(DISTINCT\s+|REDUCED\s+)?/i.exec(query);
+  if (!sel) throw new RecipeError('not a SELECT query');
+  const rest = query.slice(sel.index + sel[0].length);
+  if (/^\*/.test(rest)) return query;
+  const projection = rest.split(/\b(?:WHERE|FROM)\b|\{/i)[0] ?? '';
+  if (new RegExp(`\\?${variable}\\b`).test(projection)) return query;
+  const at = sel.index + sel[0].length;
+  return `${query.slice(0, at)}?${variable} ${query.slice(at)}`;
+}
+
+export function dropLimit(query: string): string {
+  return query.replace(/\n?\s*LIMIT\s+\d+\s*$/i, '\n');
+}
+
+function withPrefixes(query: string, fileText: string): string {
+  const declared = prefixes(query);
+  const file = prefixes(fileText);
+  const body = query.replace(/<[^>]*>|"[^"]*"|#[^\n]*/g, '');
+  const used = new Set([...body.matchAll(/(?<![\w<:/?#])([A-Za-z][\w.-]*):[A-Za-z_]/g)].map((m) => m[1]!));
+  const missing = [...used].filter((p) => !declared.has(p) && file.has(p)).sort();
+  return missing.length ? `${missing.map((p) => `PREFIX ${p}: ${file.get(p)}`).join('\n')}\n${query}` : query;
+}
+
+export interface MieSource {
+  /** Raw MIE YAML text by database key. */
+  mie: ReadonlyMap<string, string>;
+  /** endpoints.csv rows: database → URL, endpoint_name → URL. */
+  byDb: ReadonlyMap<string, string>;
+  byName: ReadonlyMap<string, string>;
+}
+
+export function parseEndpointsCsv(text: string): { byDb: Map<string, string>; byName: Map<string, string> } {
+  const [head, ...rows] = text.trim().split(/\r?\n/);
+  const cols = (head ?? '').split(',');
+  const ix = (k: string) => cols.indexOf(k);
+  const byDb = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const line of rows) {
+    const c = line.split(',');
+    const db = c[ix('database')]?.trim();
+    const url = c[ix('endpoint_url')]?.trim();
+    const name = c[ix('endpoint_name')]?.trim();
+    if (db && url) byDb.set(db, url);
+    if (name && url && !byName.has(name)) byName.set(name, url);
+  }
+  return { byDb, byName };
+}
+
+interface MieExample {
+  id?: string;
+  sparql?: string;
+  verified?: Record<string, unknown>;
+  endpoint_url?: string;
+  endpoint_name?: string;
+}
+
+function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): BundleSparqlStep {
+  const where = `recipe ${r.id}`;
+  const db = step.source.database;
+  const text = src.mie.get(db);
+  if (text === undefined) throw new RecipeError(`${where}: no MIE file for ${db}`);
+  const mie = parseYaml(text) as { endpoint?: string; examples?: MieExample[] };
+  const ex = (mie.examples ?? []).find((e) => e.id === step.source.example);
+  if (!ex?.sparql) throw new RecipeError(`${where}: ${db} has no example ${step.source.example}`);
+  const original = ex.sparql;
+  const b = step.bind;
+  if (!b.term.includes('{item}')) throw new RecipeError(`${where}: bind.term needs {item}`);
+  const keyRe = new RegExp(`^(?:${b.key_regex})$`);
+  if (!/\(\?<item>/.test(b.key_regex)) throw new RecipeError(`${where}: key_regex needs a named group (?<item>…)`);
+
+  let q = b.anchor ? anchorToValues(original, b.anchor, b.variable) : ensureSelected(original, b.variable);
+  for (const e of step.edits ?? []) if (e === 'drop_limit') q = dropLimit(q);
+  for (const p of r.params ?? []) valuesItems(q, p.bind.variable);
+
+  // Round trip: the example's own anchor, mapped through key_regex and re-bound
+  // with term, gives the same IRI; the drift job then checks it live.
+  const pfx = new Map([...prefixes(text), ...prefixes(original)]);
+  let own: string[];
+  try {
+    own = valuesItems(q, b.variable).map((t) => expand(t, pfx));
+  } catch (e) {
+    throw new RecipeError(`${where}: ${(e as Error).message}`);
+  }
+  const ownItems = own.map((t) => {
+    const m = keyRe.exec(t.replace(/^<|>$/g, ''));
+    if (!m?.groups?.['item']) throw new RecipeError(`${where}: key_regex does not match the example's anchor ${t}`);
+    return m.groups['item'];
+  });
+  const again = valuesItems(bindValues(q, b.variable, b.term, ownItems, r.input.pattern), b.variable).map((t) => expand(t, pfx));
+  if (JSON.stringify(again) !== JSON.stringify(own)) throw new RecipeError(`${where}: round trip ${own} ≠ ${again}`);
+
+  const projection = (q.split(/\bWHERE\b/i)[0] ?? '');
+  for (const c of r.output.columns) {
+    if (!new RegExp(`\\?${c.var}\\b`).test(projection)) throw new RecipeError(`${where}: ?${c.var} is not selected`);
+  }
+
+  let endpoint = ex.endpoint_url?.trim();
+  if (!endpoint && ex.endpoint_name) endpoint = src.byName.get(ex.endpoint_name.trim());
+  endpoint ??= src.byDb.get(db) ?? mie.endpoint;
+  if (!endpoint) throw new RecipeError(`${where}: no endpoint for ${db}`);
+
+  const query = withPrefixes(q, text);
+  return {
+    type: 'sparql',
+    database: db,
+    example: step.source.example,
+    endpoint,
+    example_sha256: sha256(original),
+    example_verified: pickVerified(ex.verified),
+    query,
+    query_sha256: sha256(query),
+    bind: { variable: b.variable, term: b.term, key_regex: b.key_regex },
+    params: (r.params ?? []).map((p) => ({ name: p.name, variable: p.bind.variable, term: p.bind.term })),
+    batch_size: step.batch_size ?? 200,
+  };
+}
+
+/** The machine-checkable keys of an MIE `verified:` block (MIE v3 §4.1). */
+function pickVerified(v: Record<string, unknown> | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const k of ['row_count', 'min_rows', 'n', 'tolerance']) {
+    const x = v?.[k];
+    if (typeof x === 'number') out[k] = x;
+  }
+  return out;
+}
+
+export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
+  const where = `recipe ${r.id}`;
+  if (r.recipe_spec !== RECIPE_SPEC) throw new RecipeError(`${where}: recipe_spec must be ${RECIPE_SPEC}`);
+  if (!/^[a-z][a-z0-9_]{2,63}$/.test(r.id)) throw new RecipeError(`${where}: bad id`);
+  if (!Number.isInteger(r.version) || r.version < 1) throw new RecipeError(`${where}: bad version`);
+  if (!(r.input?.kind in KIND_LABEL_JA)) throw new RecipeError(`${where}: unknown input.kind`);
+  new RegExp(r.input.pattern);
+  if (!r.test_items?.length || !r.test_items.every((t) => fullMatch(r.input.pattern, t))) {
+    throw new RecipeError(`${where}: test_items must be non-empty and match input.pattern`);
+  }
+  if (!['list', 'numeric_summary', 'first'].includes(r.output?.aggregate)) throw new RecipeError(`${where}: bad output.aggregate`);
+  const steps: BundleRecipe['steps'] = r.steps.map((s) => {
+    if (s.type === 'rest') {
+      if (s.operation !== 'togovar_frequency') throw new RecipeError(`${where}: unknown rest operation`);
+      return { type: 'rest' as const, operation: s.operation };
+    }
+    try {
+      return resolveStep(r, s, src);
+    } catch (e) {
+      if (e instanceof RecipeError) throw e;
+      if (e instanceof BindError) throw new RecipeError(`${where}: ${e.message}`);
+      throw e;
+    }
+  });
+  const entry: Omit<BundleRecipe, 'sha256'> = {
+    id: r.id,
+    version: r.version,
+    title_ja: r.title_ja,
+    summary_ja: r.summary_ja ?? '',
+    input: { kind: r.input.kind as ColumnKind, pattern: r.input.pattern },
+    params: (r.params ?? []).map((p) => {
+      const o: { name: string; label_ja: string; pattern: string; default?: string } = { name: p.name, label_ja: p.label_ja, pattern: p.pattern };
+      if (p.default !== undefined) o.default = p.default;
+      return o;
+    }),
+    steps,
+    output: {
+      aggregate: r.output.aggregate,
+      columns: r.output.columns.map((c) => ({ var: c.var, name: c.name, transform: c.transform ?? 'none' })),
+    },
+    test_items: r.test_items,
+  };
+  return { ...entry, sha256: sha256(JSON.stringify(entry)) };
+}
+
+export function buildBundle(recipes: RecipeSource[], src: MieSource, togomcpRef: string): Bundle {
+  const out = recipes.map((r) => resolveRecipe(r, src));
+  const ids = out.map((r) => r.id);
+  if (new Set(ids).size !== ids.length) throw new RecipeError('duplicate recipe ids');
+  return { bundle_spec: BUNDLE_SPEC, togomcp_ref: togomcpRef, recipes: out };
+}

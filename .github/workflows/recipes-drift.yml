@@ -1,0 +1,54 @@
+name: Recipe drift
+
+# Recipes reference TogoMCP's published MIE examples (docs/recipe_spec.md).
+# TogoMCP knows nothing about TogoBridge, so drift is watched from this side:
+# weekly, rebuild every recipe against TogoMCP `main` and run it live. A
+# rebuild failure (example gone, anchor or shape changed) or a live failure
+# opens or updates one issue here; repairing the recipe is TogoBridge's job.
+# The release build stays pinned to recipes/TOGOMCP_REF.
+
+on:
+  schedule:
+    - cron: "41 6 * * 2"   # Tuesdays 06:41 UTC, a day after TogoMCP's own MIE sweep
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - name: Rebuild against TogoMCP main and run live
+        id: run
+        run: |
+          set +e
+          {
+            echo "## Rebuild against TogoMCP main"
+            echo '```'
+            node scripts/build-recipes.mjs --ref main --out /tmp/bundle-main.json 2>&1
+            build=$?
+            echo '```'
+            echo "## Live check"
+            echo '```'
+            if [ $build -eq 0 ]; then node scripts/check-recipes.mjs --bundle /tmp/bundle-main.json 2>&1; live=$?; else live=1; echo "skipped (rebuild failed)"; fi
+            echo '```'
+          } > report.md
+          echo "status=$(( build || live ))" >> "$GITHUB_OUTPUT"
+          cat report.md
+      - name: Open or update the drift issue
+        if: steps.run.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Recipe drift against TogoMCP main"
+          num=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$num" ]; then gh issue comment "$num" --body-file report.md; else gh issue create --title "$title" --body-file report.md; fi

@@ -1,0 +1,126 @@
+# Recipe format (recipe_spec 1)
+
+A **recipe** is a verified way to fetch one kind of attribute for a list of
+identifiers, such as "GO terms for UniProt accessions". The server never
+writes SPARQL: it runs recipes.
+
+**Dependency direction.** Recipes reference SPARQL examples in TogoMCP's
+published MIE files (`dbcls/togomcp`, `togo_mcp/data/mie/<db>.yaml`) by id and
+never copy them. TogoMCP is only read; it knows nothing about TogoBridge and
+is never changed for it (docs/specs.md §5.1, agreed with DBCLS 2026-11-27 as a
+deviation from 仕様書2.1.2, explained in the report).
+
+## 1. Files
+
+| Path | What | Edited by |
+|---|---|---|
+| `recipes/<id>.yaml` | one recipe (source form, §2) | hand |
+| `recipes/TOGOMCP_REF` | the TogoMCP git tag the bundle is built from | hand (deliberate bump) |
+| `recipes/bundle.json` | all recipes, resolved (§3); shipped in the `.mcpb` | **generated**: `node scripts/build-recipes.mjs` |
+| `src/recipes/bind.ts` | the run-time binder (§4) | hand |
+| `src/recipes/build.ts` | build-time resolution and batch transforms (§3) | hand |
+| `scripts/check-recipes.mjs` | live check (§5) | hand |
+| `.github/workflows/recipes-drift.yml` | weekly rebuild against TogoMCP `main` + live check | hand |
+
+## 2. Recipe (source form)
+
+```yaml
+recipe_spec: 1                 # bump only when this format changes meaning
+id: uniprot_go_terms           # [a-z][a-z0-9_]{2,63}, unique
+version: 1                     # bump when what the user gets changes
+title_ja: UniProt ID から GO 用語を取得
+summary_ja: …
+input:
+  kind: uniprot                # a column kind from src/table/classify.ts
+  pattern: '…'                 # every item must full-match before it is sent
+params:                        # optional values the user chooses (e.g. a target)
+  - {name: target, label_ja: 標的, pattern: 'CHEMBL\d+',
+     bind: {variable: target, term: '<http://rdf.ebi.ac.uk/resource/chembl/target/{item}>'}}
+steps:
+  - type: sparql
+    source: {database: uniprot, example: go_label_pin}    # MIE file + example id
+    bind:
+      variable: protein        # the variable that will carry the items
+      anchor: 'uniprot:P01308' # optional: the example's fixed term to turn into ?protein
+      term: '<http://purl.uniprot.org/uniprot/{item}>'
+      key_regex: 'http://purl\.uniprot\.org/uniprot/(?<item>[A-Z0-9]+)'  # JS syntax
+    edits: [drop_limit]        # optional build-time edits
+    batch_size: 200
+  # - type: rest               # a named operation implemented in TogoBridge
+  #   operation: togovar_frequency
+output:
+  aggregate: list              # list | numeric_summary | first
+  columns:
+    - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie
+    - {var: label, name: go_label}
+test_items: [P01308, P69905]   # not benchmark subjects; each must return ≥ 1 row
+```
+
+## 3. Build (example → batch query)
+
+`scripts/build-recipes.mjs` reads the MIE files and `endpoints.csv` of
+`TOGOMCP_REF` from GitHub (or `--mie-dir` for a local checkout) and, per
+SPARQL step:
+
+1. finds the example by id; it is used **as published**;
+2. with `anchor`: replaces that exact token (not inside `<…>` IRIs, not a
+   longer token such as `uniprot:P01308-2`) with `?variable`, inserts
+   `VALUES ?variable { <anchor> }` after the first `WHERE {`, and adds the
+   variable to the SELECT list. Aggregate queries (`GROUP BY`) are refused.
+   Without `anchor`, the example must already have one `VALUES ?variable {}`;
+3. applies `edits` (`drop_limit`);
+4. checks the round trip (the example's own anchor, through `key_regex` and
+   `term`, gives the same IRI), that every output `var` is selected, and that
+   every param has its `VALUES` block;
+5. prepends PREFIXes the MIE file declares elsewhere; resolves the endpoint
+   like TogoMCP's `run_sparql` (`endpoint_url` > `endpoint_name` > the
+   database's row in `endpoints.csv`).
+
+`bundle.json` records `togomcp_ref`, and per step `example_sha256` (the
+example as published), `example_verified` (its checkable `verified:` keys),
+`query` and `query_sha256`; each recipe has a `sha256` over its entry. The
+send log records `id`, `version`, `sha256` and `query_sha256` with every send
+(仕様書2.2（８）).
+
+Where no example fits even after the transforms (e.g. Reactome pathways of a
+protein as rows: the published example counts them), the recipe waits until
+an MIE example exists for its own sake, or is not made.
+
+## 4. The binder (run time)
+
+The only run-time code that edits query text: every item must full-match
+`input.pattern` (params: their `pattern`); items that do not are reported as
+unresolved and never sent; then the items of the one `VALUES ?variable {…}`
+block are replaced by `term` with `{item}` substituted. Batches of
+`batch_size`.
+
+## 5. Checks
+
+- `npm test`: binder and transform cases; `bundle.json` entries hash
+  correctly and bind their own test items.
+- CI: `build-recipes.mjs --check` (bundle matches `recipes/` and
+  `TOGOMCP_REF`).
+- Weekly `recipes-drift.yml`: rebuild against TogoMCP `main`, then
+  `check-recipes.mjs`: the batch query with the example's own anchor must
+  reproduce the example's `verified:` result (the transform kept the
+  meaning), and every test item must return rows. A failure opens or updates
+  one issue in this repository. Bumping `TOGOMCP_REF` runs the same checks.
+
+## 6. Correspondence with SPARQList and Tabulae (仕様書2.1.2)
+
+| Recipe | SPARQList document | Tabulae layer-1 query |
+|---|---|---|
+| `title_ja`, `summary_ja` | heading and description | title / description comment |
+| step `endpoint` | the `sparql` block's endpoint | `# Endpoint:` |
+| step `query` + `bind` | a parameter substituted into `VALUES` | fixed `VALUES`, or none for a whole-dataset table |
+| `output.columns` | the JavaScript formatter step | the result table's columns |
+| `params` | further parameters | fixed values |
+
+A converter is not part of the trial version.
+
+## 7. Adding a recipe
+
+1. Find the MIE example; decide `anchor` / `edits`. Pick `test_items` that
+   are not TogoMCP benchmark subjects.
+2. Write `recipes/<id>.yaml`; `npm run build && node scripts/build-recipes.mjs`.
+3. `node scripts/check-recipes.mjs`; commit the recipe and `bundle.json`.

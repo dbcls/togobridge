@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- Recipes (`docs/recipe_spec.md`): `recipes/*.yaml` reference TogoMCP's
+  published MIE examples by id; `scripts/build-recipes.mjs` builds
+  `recipes/bundle.json` from a pinned TogoMCP tag, turning an example into a
+  batch query at build time (TogoMCP is never modified). Run-time binder
+  (`src/recipes/bind.ts`), live check, weekly drift workflow. First recipe:
+  `uniprot_go_terms`.
 - `open_table`: reads .csv, .tsv and .xlsx (Shift_JIS CSV converted),
   classifies each column deterministically (identifier, name, measurement,
   categorical; column-name hints, censored values such as `<10`,

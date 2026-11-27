@@ -79,8 +79,10 @@ TogoBridge (MCPB, local Node process)
    Apps is available. In the fallback mode it is a separate tool that
    relies on Claude Desktop's per-call approval (see specs §6.3).
 5. **No SPARQL pitfalls or TogoMCP usage rules in this repository.** Query
-   text comes from recipes, which reference MIE examples. If a query is
-   wrong, fix the MIE or the recipe in the TogoMCP repository.
+   text comes from recipes (`recipes/`, `docs/recipe_spec.md`), which
+   reference TogoMCP's published MIE examples by id. TogoMCP is never
+   modified for TogoBridge: the dependency is one-way. If an example is
+   wrong, report it to TogoMCP; adapt the recipe here.
 6. **No LLM-authored SPARQL in the trial version.** Requests outside the
    recipe set are redirected to TogoMCP.
 7. **Only user-confirmed identifier columns leave the machine.** Columns
@@ -208,4 +210,5 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
 - [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
 - [x] `open_table` (CSV/TSV incl. Shift_JIS, XLSX via exceljs; deterministic roles in `table/classify.ts`), column view `ui/columns.html` with app-only `get_columns` / `set_column_roles`, `list_work` on `db/store.ts`. Leak tests in `tests/open_table.test.ts`.
+- [x] Recipes in this repository (`docs/recipe_spec.md`): build from a pinned TogoMCP tag (`recipes/TOGOMCP_REF`), batch transforms, binder, weekly drift workflow; first recipe `uniprot_go_terms`.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

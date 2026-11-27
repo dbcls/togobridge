@@ -1,0 +1,58 @@
+{
+  "bundle_spec": 1,
+  "togomcp_ref": "v2.35.0",
+  "recipes": [
+    {
+      "id": "uniprot_go_terms",
+      "version": 1,
+      "title_ja": "UniProt ID から GO 用語を取得",
+      "summary_ja": "各タンパク質に付いた GO 用語（ID と名称）を取得します。",
+      "input": {
+        "kind": "uniprot",
+        "pattern": "[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "uniprot",
+          "example": "go_label_pin",
+          "endpoint": "https://rdfportal.org/sib/sparql",
+          "example_sha256": "a0479994c16fdad691e1f2605423a0832475a077845cacc42763b9c383aac3f7",
+          "example_verified": {
+            "row_count": 70
+          },
+          "query": "PREFIX up: <http://purl.uniprot.org/core/>\nPREFIX uniprot: <http://purl.uniprot.org/uniprot/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?goTerm ?label\nWHERE {\n  VALUES ?protein { uniprot:P01308 }\n  GRAPH <http://sparql.uniprot.org/uniprot> {\n    ?protein up:classifiedWith ?goTerm .\n    FILTER(STRSTARTS(STR(?goTerm), \"http://purl.obolibrary.org/obo/GO_\"))   # classifiedWith also carries keywords\n  }\n  GRAPH <http://sparql.uniprot.org/go> { ?goTerm rdfs:label ?label . }      # THE PIN — without it, 238 rows\n}\nORDER BY ?label\n",
+          "query_sha256": "056b0a33ee420d78ce02b35693049226c0fb8d598309aa8970eac85cca78da5b",
+          "bind": {
+            "variable": "protein",
+            "term": "<http://purl.uniprot.org/uniprot/{item}>",
+            "key_regex": "http://purl\\.uniprot\\.org/uniprot/(?<item>[A-Z0-9]+)"
+          },
+          "params": [],
+          "batch_size": 200
+        }
+      ],
+      "output": {
+        "aggregate": "list",
+        "columns": [
+          {
+            "var": "goTerm",
+            "name": "go_id",
+            "transform": "obo_curie"
+          },
+          {
+            "var": "label",
+            "name": "go_label",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "P01308",
+        "P69905"
+      ],
+      "sha256": "07bc736b23b7bcd0afe7b4df88ddac87d490b8e0a13bac6577865aadf770d0a4"
+    }
+  ]
+}

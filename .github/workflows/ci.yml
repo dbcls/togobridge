@@ -25,6 +25,9 @@ jobs:
       - name: Run vitest
         run: npm test
 
+      - name: Build, then check that recipes/bundle.json matches recipes/ and the pinned TogoMCP ref
+        run: npm run build && node scripts/build-recipes.mjs --check
+
       - name: Validate MCPB manifest
         run: npm run validate
 
