@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { bindValues, partitionItems } from '../recipes/bind.js';
+import { bindItems, bindValues, normalizeItem, partitionItems } from '../recipes/bind.js';
 import type { BundleRecipe, BundleSparqlStep } from '../recipes/types.js';
 import { runBatched, type BatchRecord, type BatchedResult, type StepFetcher, type StepState } from './batch.js';
 import { cacheKey, type Row } from './cache.js';
@@ -42,15 +42,24 @@ export function paramQuery(decls: readonly ParamDecl[], step: Pick<BundleSparqlS
   return q;
 }
 
-/** Group rows by the input item their key variable names. */
+/**
+ * Group rows by the input item their key variable names. With
+ * `bind.normalize`, a key belongs to every item of the batch with that
+ * normal form ("Aspirin" and "aspirin" both get the rows of "aspirin").
+ */
 export function rowsByItem(rows: readonly Row[], step: Pick<BundleSparqlStep, 'bind'>, batch: readonly string[]): { byItem: Map<string, Row[]>; unmatched: number } {
   const key = new RegExp(`^(?:${step.bind.key_regex})$`, 'u');
-  const inBatch = new Set(batch);
+  const owners = new Map<string, string[]>();
+  for (const it of batch) {
+    const k = normalizeItem(step.bind.normalize, it);
+    owners.set(k, [...(owners.get(k) ?? []), it]);
+  }
   const byItem = new Map<string, Row[]>(batch.map((it) => [it, []]));
   let unmatched = 0;
   for (const r of rows) {
     const item = key.exec(r[step.bind.variable] ?? '')?.groups?.['item'];
-    if (item !== undefined && inBatch.has(item)) byItem.get(item)!.push(r);
+    const its = item !== undefined ? owners.get(item) : undefined;
+    if (its) for (const it of its) byItem.get(it)!.push(r);
     else unmatched++;
   }
   return { byItem, unmatched };
@@ -73,7 +82,7 @@ export function sparqlFetcher(i: SparqlFetcherInput): StepFetcher {
     querySha256: createHash('sha256').update(i.template, 'utf8').digest('hex'),
     batchSize: i.step.batch_size,
     async fetch(items, timeoutMs) {
-      const q = bindValues(i.template, i.step.bind.variable, i.step.bind.term, items, i.inputPattern);
+      const q = bindItems(i.template, i.step.bind, items, i.inputPattern);
       const res = await i.client.sparqlSelect(i.endpoint, q, timeoutMs);
       const g = rowsByItem(res.rows, i.step, items);
       return { byItem: g.byItem, unmatched: g.unmatched, http_status: res.status, attempts: res.attempts, n_rows: res.rows.length };

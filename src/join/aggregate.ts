@@ -15,7 +15,7 @@
  *   first            the first row (in result order).
  */
 
-import type { Aggregate, BundleRecipe, Transform } from '../recipes/types.js';
+import type { Aggregate, OutputColumns, Transform } from '../recipes/types.js';
 import type { Row } from '../fetch/cache.js';
 
 export type AggValue = string | number | null;
@@ -45,7 +45,9 @@ export function applyTransform(t: Transform, v: string): string {
 
 /** Columns that aggregation adds for a recipe (count first). */
 /** Only the recipe's output section is used (operations pass theirs). */
-export type HasOutput = Pick<BundleRecipe, 'output'>;
+export interface HasOutput {
+  output: { aggregate: Aggregate; columns: OutputColumns };
+}
 
 export function aggColumns(recipe: HasOutput): AggColumn[] {
   const cols = recipe.output.columns;

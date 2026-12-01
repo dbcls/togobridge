@@ -13,6 +13,16 @@ export type Transform = 'none' | 'local_name' | 'obo_curie';
 export type Aggregate = 'list' | 'numeric_summary' | 'first';
 export type RestOperation = 'togovar_frequency';
 export type QueryEdit = 'drop_limit';
+/**
+ * How items enter the query: `values` replaces the items of one
+ * `VALUES ?var {…}` block; `bif_or` also rewrites the one
+ * `bif:contains "'a' OR 'b'"` text prefilter (Virtuoso) to the same items.
+ */
+export type BindKind = 'values' | 'bif_or';
+/** Items are sent and matched in this form; the table keeps its own spelling. */
+export type BindNormalize = 'lowercase';
+/** `recipe`: adds attribute columns. `resolve`: a name resolution (specs §5.4), one row per match. */
+export type RecipeUse = 'recipe' | 'resolve';
 
 export interface RecipeBind {
   /** Variable that carries the input items (`VALUES ?variable { … }`). */
@@ -27,6 +37,17 @@ export interface RecipeBind {
   term: string;
   /** Full-match regex with a named group `item`: result value → input item. */
   key_regex: string;
+  kind?: BindKind;
+  normalize?: BindNormalize;
+}
+
+/** What the run-time binder needs (bundle form). */
+export interface StepBind {
+  variable: string;
+  term: string;
+  key_regex: string;
+  kind?: BindKind;
+  normalize?: BindNormalize;
 }
 
 export interface RecipeParam {
@@ -53,13 +74,16 @@ export interface SourceRestStep {
 export interface RecipeSource {
   recipe_spec: number;
   id: string;
+  /** Default `recipe`. */
+  use?: RecipeUse;
   version: number;
   title_ja: string;
   summary_ja?: string;
   input: { kind: ColumnKind; pattern: string };
   params?: RecipeParam[];
   steps: Array<SourceSparqlStep | SourceRestStep>;
-  output: { aggregate: Aggregate; columns: Array<{ var: string; name: string; transform?: Transform }> };
+  /** `aggregate` for recipes; `expand` (the kind of the first column, a new identifier) for resolutions. */
+  output: { aggregate?: Aggregate; expand?: ColumnKind; columns: Array<{ var: string; name: string; transform?: Transform }> };
   test_items: string[];
 }
 
@@ -75,20 +99,24 @@ export interface BundleSparqlStep {
   /** The batch query TogoBridge runs (after transforms), and its sha256. */
   query: string;
   query_sha256: string;
-  bind: { variable: string; term: string; key_regex: string };
+  bind: StepBind;
   params: Array<{ name: string; variable: string; term: string }>;
   batch_size: number;
 }
 
+export type OutputColumns = Array<{ var: string; name: string; transform: Transform }>;
+
 export interface BundleRecipe {
   id: string;
+  /** Present only for resolutions (absent means a recipe). */
+  use?: 'resolve';
   version: number;
   title_ja: string;
   summary_ja: string;
   input: { kind: ColumnKind; pattern: string };
   params: Array<{ name: string; label_ja: string; pattern: string; default?: string }>;
   steps: Array<BundleSparqlStep | { type: 'rest'; operation: RestOperation }>;
-  output: { aggregate: Aggregate; columns: Array<{ var: string; name: string; transform: Transform }> };
+  output: { aggregate: Aggregate; columns: OutputColumns } | { expand: ColumnKind; columns: OutputColumns };
   test_items: string[];
   sha256: string;
 }

@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
 
 import { KIND_LABEL_JA, type ColumnKind } from '../table/classify.js';
-import { BindError, bindValues, fullMatch, valuesItems } from './bind.js';
+import { BindError, bifItems, bindItems, fullMatch, normalizeItem, valuesItems } from './bind.js';
 import {
   BUNDLE_SPEC,
   RECIPE_SPEC,
@@ -20,6 +20,7 @@ import {
   type BundleSparqlStep,
   type RecipeSource,
   type SourceSparqlStep,
+  type StepBind,
 } from './types.js';
 
 export class RecipeError extends Error {}
@@ -146,13 +147,31 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
   } catch (e) {
     throw new RecipeError(`${where}: ${(e as Error).message}`);
   }
+  // A VALUES term is an IRI (<…>) or a plain literal ("…"); key_regex sees its value.
   const ownItems = own.map((t) => {
-    const m = keyRe.exec(t.replace(/^<|>$/g, ''));
+    const v = t.replace(/^<(.*)>$/s, '$1').replace(/^"(.*)"$/s, '$1');
+    const m = keyRe.exec(v);
     if (!m?.groups?.['item']) throw new RecipeError(`${where}: key_regex does not match the example's anchor ${t}`);
-    return m.groups['item'];
+    const item = m.groups['item'];
+    if (normalizeItem(b.normalize, item) !== item) throw new RecipeError(`${where}: the example's item ${item} is not in normal form`);
+    return item;
   });
-  const again = valuesItems(bindValues(q, b.variable, b.term, ownItems, r.input.pattern), b.variable).map((t) => expand(t, pfx));
+  const bind: StepBind = { variable: b.variable, term: b.term, key_regex: b.key_regex };
+  if (b.kind && b.kind !== 'values') {
+    if (b.kind !== 'bif_or') throw new RecipeError(`${where}: unknown bind.kind ${b.kind}`);
+    if (b.anchor) throw new RecipeError(`${where}: bif_or needs the example's own VALUES block (no anchor)`);
+    // The example's text prefilter must name exactly its VALUES items.
+    if (JSON.stringify(bifItems(q)) !== JSON.stringify(ownItems)) throw new RecipeError(`${where}: bif:contains phrases differ from the VALUES items`);
+    bind.kind = b.kind;
+  }
+  if (b.normalize) {
+    if (b.normalize !== 'lowercase') throw new RecipeError(`${where}: unknown bind.normalize ${b.normalize}`);
+    bind.normalize = b.normalize;
+  }
+  const rebound = bindItems(q, bind, ownItems, r.input.pattern);
+  const again = valuesItems(rebound, b.variable).map((t) => expand(t, pfx));
   if (JSON.stringify(again) !== JSON.stringify(own)) throw new RecipeError(`${where}: round trip ${own} ≠ ${again}`);
+  if (bind.kind === 'bif_or' && rebound !== q) throw new RecipeError(`${where}: bif_or round trip changed the query`);
 
   const projection = (q.split(/\bWHERE\b/i)[0] ?? '');
   for (const c of r.output.columns) {
@@ -174,7 +193,7 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
     example_verified: pickVerified(ex.verified),
     query,
     query_sha256: sha256(query),
-    bind: { variable: b.variable, term: b.term, key_regex: b.key_regex },
+    bind,
     params: (r.params ?? []).map((p) => ({ name: p.name, variable: p.bind.variable, term: p.bind.term })),
     batch_size: step.batch_size ?? 200,
   };
@@ -200,7 +219,13 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
   if (!r.test_items?.length || !r.test_items.every((t) => fullMatch(r.input.pattern, t))) {
     throw new RecipeError(`${where}: test_items must be non-empty and match input.pattern`);
   }
-  if (!['list', 'numeric_summary', 'first'].includes(r.output?.aggregate)) throw new RecipeError(`${where}: bad output.aggregate`);
+  const use = r.use ?? 'recipe';
+  if (use === 'recipe') {
+    if (!['list', 'numeric_summary', 'first'].includes(r.output?.aggregate ?? '') || r.output.expand !== undefined) throw new RecipeError(`${where}: bad output.aggregate`);
+  } else if (use === 'resolve') {
+    // A resolution adds a new identifier column (its first output column).
+    if (r.output?.aggregate !== undefined || !(r.output?.expand && r.output.expand in KIND_LABEL_JA)) throw new RecipeError(`${where}: a resolution needs output.expand (a column kind)`);
+  } else throw new RecipeError(`${where}: bad use`);
   const steps: BundleRecipe['steps'] = r.steps.map((s) => {
     if (s.type === 'rest') {
       if (s.operation !== 'togovar_frequency') throw new RecipeError(`${where}: unknown rest operation`);
@@ -214,8 +239,10 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
       throw e;
     }
   });
+  const columns = r.output.columns.map((c) => ({ var: c.var, name: c.name, transform: c.transform ?? 'none' }));
   const entry: Omit<BundleRecipe, 'sha256'> = {
     id: r.id,
+    ...(use === 'resolve' ? { use: 'resolve' as const } : {}),
     version: r.version,
     title_ja: r.title_ja,
     summary_ja: r.summary_ja ?? '',
@@ -226,10 +253,7 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
       return o;
     }),
     steps,
-    output: {
-      aggregate: r.output.aggregate,
-      columns: r.output.columns.map((c) => ({ var: c.var, name: c.name, transform: c.transform ?? 'none' })),
-    },
+    output: use === 'resolve' ? { expand: r.output.expand as ColumnKind, columns } : { aggregate: r.output.aggregate!, columns },
     test_items: r.test_items,
   };
   return { ...entry, sha256: sha256(JSON.stringify(entry)) };

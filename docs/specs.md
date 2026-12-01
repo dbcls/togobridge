@@ -53,7 +53,7 @@ Example 1 as the reference flow. "Model" means Claude; "user" means the research
 2. User confirms or edits roles in the view (app-only `set_column_roles`).
    Without MCP Apps, the user states corrections in chat and the model calls
    the model-visible `set_column_roles` with column names and roles only.
-3. Model calls `plan_fetch(table, column, step="resolve:chembl_compound")`.
+3. Model calls `plan_fetch(table, column, step="resolve:compound_name")`.
    TogoBridge collects distinct values, builds the plan (destination, count,
    query or API form), stores it, and opens the send-confirmation view with
    the full list. The model receives plan ID, destination, count.
@@ -175,7 +175,7 @@ tag. Earlier decisions, for history:
   which `get_MIE_file` strips. Served MIE size stays essentially flat.
 - The binder (`recipes_lib.bind` / `src/recipes/bind.ts`) replaces the
   items of one `VALUES ?var {}` block; every item must full-match the
-  recipe's `input.pattern`. `bif_or` is reserved.
+  recipe's `input.pattern`. `bif_or` is implemented (2026-12-02, §5.5).
 - Checks: `build_recipes.py --check` (offline) and `check_recipes.py`
   (live, every recipe's `test_items`) in TogoMCP's `mie-drift.yml`.
 - First recipe: `uniprot_go_terms` (live check: P01308 70 rows, P69905 21).
@@ -334,8 +334,8 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
 A plan runs an *operation* (`src/ops/`): a recipe from the bundle, an ID
 conversion or a name resolution. They share planning, batching, the
 cache, the send log, the join and the export. `plan_fetch(table, column,
-step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>` or
-`resolve:gene_symbol`.
+step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>`,
+`resolve:gene_symbol` or `resolve:compound_name`.
 
 - **Conversions** (`convert:<kind>`, TogoID `POST /convert`, `report=pair`,
   500 IDs per batch): among gene IDs (uniprot, ensembl_gene, hgnc_id,
@@ -362,8 +362,24 @@ step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>` or
   (a mouse symbol such as `Egfr` would otherwise turn into human EGFR
   silently). Several HGNC records for an alias give status あいまい with
   the candidates listed in the export, never a guess.
-- Compound name → ChEMBL ID (`chembl/molecule_name_resolve`, needs the
-  `bif_or` transform) is the next step.
+- **Compound names** (`resolve:compound_name`, implemented 2026-12-02):
+  a bundle entry with `use: resolve` (`recipes/compound_name.yaml`), so it
+  is built from the pinned TogoMCP example `chembl/molecule_name_resolve`
+  and gets the same build check, live check and weekly drift entry as a
+  recipe. The binder `bif_or` fills both the example's `VALUES ?brand`
+  block and its `bif:contains "'a' OR 'b'"` prefilter with the batch,
+  lower-cased (`normalize: lowercase`; the example compares
+  `LCASE(STR(?alt))` with `?brand`), and the key `?brand` maps back to
+  every spelling in the table. 50 names per batch (0.3 s, 2026-12-02).
+  Names must be ASCII letters, digits, space and `- + , . ( ) [ ]` with at
+  least two letters: an apostrophe breaks the text query (Virtuoso
+  error), and a digits-only name made the text index scan for 8 s; other
+  names get 形式不一致 and are never sent. A name usually matches more than
+  one ChEMBL entry (parent and salt, or an extra UnknownSubstance entry:
+  about two per name for 50 kinase inhibitors), so the output is an
+  expand join like a conversion: new columns `chembl_id`, `chembl_name`,
+  `chembl_type`, one row per match, nothing picked. `chembl_id` can be
+  the source of `convert:pubchem_cid` or a later ChEMBL recipe.
 
 ## 6. Sending data: plans, confirmation and the send log
 

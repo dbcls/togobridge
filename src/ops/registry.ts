@@ -8,6 +8,10 @@
  *                               symbols, then HGNC REST (previous symbol,
  *                               then alias) for the symbols TogoID missed;
  *                               ambiguous aliases are listed, not guessed
+ *   resolve:<id>                a resolution in the bundle (`use: resolve`),
+ *                               e.g. resolve:compound_name (ChEMBL, MIE
+ *                               example chembl/molecule_name_resolve); it is
+ *                               built and checked like a recipe
  *
  * Routes were checked against the TogoID API on 2026-12-01: every pair of
  * uniprot, ensembl_gene, hgnc, ncbigene converts directly; hgnc_symbol
@@ -129,10 +133,11 @@ export function resolveGeneSymbolOp(overrides: Overrides = {}): Operation {
 }
 
 export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides = {}): Operation {
+  const resolve = r.use === 'resolve';
   return {
-    kind: 'recipe',
-    id: r.id,
-    short: r.id,
+    kind: resolve ? 'resolve' : 'recipe',
+    id: resolve ? `resolve:${r.id}` : r.id,
+    short: resolve ? `resolve_${r.id.split('_')[0]}` : r.id,
     version: r.version,
     sha256: r.sha256,
     title_ja: r.title_ja,
@@ -143,7 +148,10 @@ export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides =
       if (s.type !== 'sparql') throw new Error(`recipe ${r.id}: step type ${s.type} is not supported yet`);
       return { ...s, endpoint: overrides[s.database] ?? s.endpoint };
     }),
-    output: { mode: 'aggregate', aggregate: r.output.aggregate, columns: r.output.columns },
+    output:
+      'expand' in r.output
+        ? { mode: 'expand', kind: r.output.expand, columns: r.output.columns }
+        : { mode: 'aggregate', aggregate: r.output.aggregate, columns: r.output.columns },
     togomcp_ref: bundle.togomcp_ref,
   };
 }
@@ -152,11 +160,24 @@ export function recipeRunnable(r: BundleRecipe): boolean {
   return r.steps.length > 0 && r.steps.every((s) => s.type === 'sparql');
 }
 
+/** A runnable bundle entry by operation id: `resolve:<id>` for resolutions, the bare id for recipes. */
+function bundleOp(id: string, bundle: Bundle, overrides: Overrides = {}): Operation | undefined {
+  const resolve = id.startsWith('resolve:');
+  const rid = resolve ? id.slice('resolve:'.length) : id;
+  const r = bundle.recipes.find((x) => x.id === rid && (x.use === 'resolve') === resolve);
+  return r && recipeRunnable(r) ? recipeOp(bundle, r, overrides) : undefined;
+}
+
+/** Resolutions in the bundle (for list_recipes). */
+export function bundleResolutions(bundle: Bundle): BundleRecipe[] {
+  return bundle.recipes.filter((r) => r.use === 'resolve' && recipeRunnable(r));
+}
+
 /**
  * The operation for a plan_fetch `step`:
  *   recipe:<id> | <id>            a recipe
  *   convert:<target kind>         conversion from the column's kind
- *   resolve:gene_symbol
+ *   resolve:gene_symbol | resolve:<id>
  */
 export function findOperation(step: string, sourceKind: ColumnKind | undefined, bundle: Bundle, overrides: Overrides = {}): Operation | undefined {
   if (step.startsWith('convert:')) {
@@ -164,9 +185,8 @@ export function findOperation(step: string, sourceKind: ColumnKind | undefined, 
     return sourceKind ? convertOp(sourceKind, target, overrides) : undefined;
   }
   if (step === 'resolve:gene_symbol') return resolveGeneSymbolOp(overrides);
-  const id = step.startsWith('recipe:') ? step.slice('recipe:'.length) : step;
-  const r = bundle.recipes.find((x) => x.id === id);
-  return r && recipeRunnable(r) ? recipeOp(bundle, r, overrides) : undefined;
+  if (step.startsWith('resolve:')) return bundleOp(step, bundle, overrides);
+  return bundleOp(step.startsWith('recipe:') ? step.slice('recipe:'.length) : step, bundle, overrides);
 }
 
 /** The operation a stored plan ran, rebuilt from its id (endpoints as recorded in the plan). */
@@ -174,6 +194,5 @@ export function operationById(id: string, bundle: Bundle): Operation | undefined
   const m = /^convert:([a-z_]+):([a-z_]+)$/.exec(id);
   if (m) return convertOp(m[1] as ColumnKind, m[2] as ColumnKind);
   if (id === 'resolve:gene_symbol') return resolveGeneSymbolOp();
-  const r = bundle.recipes.find((x) => x.id === id);
-  return r && recipeRunnable(r) ? recipeOp(bundle, r) : undefined;
+  return bundleOp(id, bundle);
 }
