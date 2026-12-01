@@ -3,6 +3,67 @@
   "togomcp_ref": "v2.35.0",
   "recipes": [
     {
+      "id": "compound_name",
+      "use": "resolve",
+      "version": 1,
+      "title_ja": "化合物名から ChEMBL ID へ（ChEMBL）",
+      "summary_ja": "化合物名（一般名、商品名、略称）を ChEMBL の別名と大文字小文字を区別せず完全一致で照合します。 あいまい検索はしません。1つの名前が複数の ChEMBL ID（塩、別登録など）に当たる場合は、行を増やしてすべて残します。",
+      "input": {
+        "kind": "compound_name",
+        "pattern": "(?=(?:[^A-Za-z]*[A-Za-z]){2})[A-Za-z0-9(\\[][A-Za-z0-9 .,+()\\[\\]-]{0,99}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "chembl",
+          "example": "molecule_name_resolve",
+          "endpoint": "https://rdfportal.org/ebi/sparql",
+          "example_sha256": "0a062db6df8e9e39c455295a25b9e01fab5715232d0470cc531c73e3a1107730",
+          "example_verified": {
+            "row_count": 5
+          },
+          "query": "PREFIX cco: <http://rdf.ebi.ac.uk/terms/chembl#>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT DISTINCT ?brand ?chembl_id ?name ?substance_type\nFROM <http://rdf.ebi.ac.uk/dataset/chembl>\nWHERE {\n  VALUES ?brand { \"rituxan\" \"humira\" \"keytruda\" \"lipitor\" }\n  ?m skos:altLabel ?alt .                 # altLabel is on the MOLECULE (brand + trade names live here)\n  ?alt bif:contains \"'rituxan' OR 'humira' OR 'keytruda' OR 'lipitor'\" .\n  FILTER(LCASE(STR(?alt)) = ?brand)       # bif:contains prefilters; FILTER pins exactness\n  ?m a ?substance_type .                  # do NOT write `a cco:SmallMolecule` here — see traps_avoided\n  VALUES ?substance_type { cco:SmallMolecule cco:Antibody cco:ProteinMolecule\n                           cco:Oligonucleotide cco:Oligosaccharide cco:Enzyme\n                           cco:CellTherapy cco:Vaccine cco:UnknownSubstance\n                           cco:UnclassifiedMolecule }\n  ?m cco:chemblId ?chembl_id ; rdfs:label ?name .\n}\nORDER BY ?name\n",
+          "query_sha256": "7c8e03f03dd7c724b0251d8101d765d3dee00a8fb93e1f921aae8c524f48c777",
+          "bind": {
+            "variable": "brand",
+            "term": "\"{item}\"",
+            "key_regex": "(?<item>.+)",
+            "kind": "bif_or",
+            "normalize": "lowercase"
+          },
+          "params": [],
+          "batch_size": 50
+        }
+      ],
+      "output": {
+        "expand": "chembl",
+        "columns": [
+          {
+            "var": "chembl_id",
+            "name": "chembl_id",
+            "transform": "none"
+          },
+          {
+            "var": "name",
+            "name": "chembl_name",
+            "transform": "none"
+          },
+          {
+            "var": "substance_type",
+            "name": "chembl_type",
+            "transform": "local_name"
+          }
+        ]
+      },
+      "test_items": [
+        "Gleevec",
+        "ara-C",
+        "acetylsalicylic acid"
+      ],
+      "sha256": "63fbc7351b2914e0e84b5a2d856bbfe26a1118260f1e3aa1252b54ece7dec813"
+    },
+    {
       "id": "uniprot_go_terms",
       "version": 1,
       "title_ja": "UniProt ID から GO 用語を取得",

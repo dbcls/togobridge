@@ -6,7 +6,7 @@
 //   2. bound to the recipe's test_items, every item must return >= 1 row.
 // Network failures (5xx, timeouts) are NET-FAIL and do not count as failures.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { bindValues } from '../dist/recipes/bind.js';
+import { bindItems, normalizeItem } from '../dist/recipes/bind.js';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -39,7 +39,7 @@ for (const r of bundle.recipes) {
     try {
       const own = await run(s.endpoint, s.query);
       const ok1 = verifiedOk(s.example_verified, own.length);
-      const bound = bindValues(s.query, s.bind.variable, s.bind.term, r.test_items, r.input.pattern);
+      const bound = bindItems(s.query, s.bind, r.test_items, r.input.pattern);
       const rows = await run(s.endpoint, bound);
       const key = new RegExp(`^(?:${s.bind.key_regex})$`);
       const per = {};
@@ -47,7 +47,7 @@ for (const r of bundle.recipes) {
         const m = key.exec(b[s.bind.variable]?.value ?? '');
         if (m?.groups?.item) per[m.groups.item] = (per[m.groups.item] ?? 0) + 1;
       }
-      const missing = r.test_items.filter((t) => !per[t]);
+      const missing = r.test_items.filter((t) => !per[normalizeItem(s.bind.normalize, t)]);
       const ok = ok1 && missing.length === 0;
       if (!ok) failed++;
       results.push({ recipe: r.id, step: i, ok, example_rows: own.length, example_verified: s.example_verified, per_item: per, missing });

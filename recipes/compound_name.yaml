@@ -1,0 +1,38 @@
+# TogoBridge resolution (built and checked like a recipe). Format: docs/recipe_spec.md
+recipe_spec: 1
+id: compound_name
+use: resolve
+version: 1
+title_ja: 化合物名から ChEMBL ID へ（ChEMBL）
+summary_ja: >-
+  化合物名（一般名、商品名、略称）を ChEMBL の別名と大文字小文字を区別せず完全一致で照合します。
+  あいまい検索はしません。1つの名前が複数の ChEMBL ID（塩、別登録など）に当たる場合は、行を増やしてすべて残します。
+input:
+  kind: compound_name
+  # ASCII letters, digits, space and - + , . ( ) [ ]; at least two letters; at
+  # most 100 characters. Quotes, apostrophes and other characters would break
+  # the bif:contains text query, so such names are reported as unresolved and
+  # never sent. (A digits-only name also made the text index scan for 8 s.)
+  pattern: '(?=(?:[^A-Za-z]*[A-Za-z]){2})[A-Za-z0-9(\[][A-Za-z0-9 .,+()\[\]-]{0,99}'
+steps:
+  - type: sparql
+    # TogoMCP chembl MIE, example molecule_name_resolve, used as published:
+    # its VALUES ?brand block and its bif:contains "'a' OR 'b'" prefilter are
+    # both filled with the batch (lower-cased; the example's FILTER compares
+    # LCASE(STR(?alt)) with ?brand), and ?brand is added to the SELECT list.
+    source: {database: chembl, example: molecule_name_resolve}
+    bind:
+      variable: brand
+      kind: bif_or
+      normalize: lowercase
+      term: '"{item}"'
+      key_regex: '(?<item>.+)'
+    # 50 names: 0.3 s on 2026-12-02.
+    batch_size: 50
+output:
+  expand: chembl
+  columns:
+    - {var: chembl_id, name: chembl_id}
+    - {var: name, name: chembl_name}
+    - {var: substance_type, name: chembl_type, transform: local_name}
+test_items: [Gleevec, ara-C, acetylsalicylic acid]

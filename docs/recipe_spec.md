@@ -50,11 +50,45 @@ steps:
   #   operation: togovar_frequency
 output:
   aggregate: list              # list | numeric_summary | first
+  # expand: chembl             # resolutions only, instead of aggregate (§2.1)
   columns:
     - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie
     - {var: label, name: go_label}
 test_items: [P01308, P69905]   # not benchmark subjects; each must return ≥ 1 row
 ```
+
+### 2.1 Resolutions and the `bif_or` binder
+
+A name resolution that runs an MIE example (docs/specs.md §5.4) is written
+in the same format with `use: resolve`. It is built, hashed and checked
+like a recipe, but `list_recipes` shows it apart from recipes and
+`plan_fetch` runs it as `resolve:<id>`. Its output is `expand: <column
+kind>` instead of `aggregate`: one row per match, and the first column
+is a new identifier column that later plans can use. Example:
+`recipes/compound_name.yaml`.
+
+```yaml
+use: resolve                   # default: recipe
+bind:
+  variable: brand
+  kind: bif_or                 # values (default) | bif_or
+  normalize: lowercase         # optional: items are sent and matched in this form
+  term: '"{item}"'
+  key_regex: '(?<item>.+)'     # a literal key: matched against its value
+output:
+  expand: chembl
+```
+
+- `kind: bif_or`: the example has one `VALUES ?variable {…}` block and one
+  Virtuoso text prefilter `bif:contains "'a' OR 'b'"` naming the same
+  items. The binder fills both with the batch. The build refuses the
+  example if the prefilter's phrases differ from the `VALUES` items. The
+  input pattern must exclude `'`, `"`, `\` and `*`; the binder refuses
+  them anyway.
+- `normalize: lowercase`: items are lower-cased and made distinct before
+  binding, and a result key belongs to every item in the batch with that
+  normal form. The table keeps its own spelling. The example's own items
+  must already be in normal form.
 
 ## 3. Build (example → batch query)
 
@@ -67,11 +101,12 @@ SPARQL step:
    longer token such as `uniprot:P01308-2`) with `?variable`, inserts
    `VALUES ?variable { <anchor> }` after the first `WHERE {`, and adds the
    variable to the SELECT list. Aggregate queries (`GROUP BY`) are refused.
-   Without `anchor`, the example must already have one `VALUES ?variable {}`;
+   Without `anchor`, the example must already have one `VALUES ?variable {}`,
+   and the variable is added to the SELECT list if missing;
 3. applies `edits` (`drop_limit`);
 4. checks the round trip (the example's own anchor, through `key_regex` and
-   `term`, gives the same IRI), that every output `var` is selected, and that
-   every param has its `VALUES` block;
+   `term`, gives the same IRI or literal; for `bif_or`, the same query), that
+   every output `var` is selected, and that every param has its `VALUES` block;
 5. prepends PREFIXes the MIE file declares elsewhere; resolves the endpoint
    like TogoMCP's `run_sparql` (`endpoint_url` > `endpoint_name` > the
    database's row in `endpoints.csv`).
@@ -88,11 +123,12 @@ an MIE example exists for its own sake, or is not made.
 
 ## 4. The binder (run time)
 
-The only run-time code that edits query text: every item must full-match
-`input.pattern` (params: their `pattern`); items that do not are reported as
-unresolved and never sent; then the items of the one `VALUES ?variable {…}`
-block are replaced by `term` with `{item}` substituted. Batches of
-`batch_size`.
+The only run-time code that edits query text (`bindItems`): every item must
+full-match `input.pattern` (params: their `pattern`); items that do not are
+reported as unresolved and never sent; then the items (normalized, §2.1) of
+the one `VALUES ?variable {…}` block are replaced by `term` with `{item}`
+substituted, and for `bif_or` the phrases of the one `bif:contains` literal.
+Batches of `batch_size`.
 
 ## 5. Checks
 

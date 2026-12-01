@@ -42,3 +42,23 @@ describe.skipIf(!live)('TogoID and HGNC (live)', () => {
     expect(r2.results.get('HGNC:3236')?.map((x) => x['id'])).toContain('P00533');
   });
 });
+
+describe.skipIf(!live)('compound names (live, ChEMBL on RDF Portal)', () => {
+  it('resolves names exactly and case-insensitively; keeps every match', { timeout: 120_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('resolve:compound_name', 'compound_name', bundle)!;
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const items = ['Gleevec', 'gleevec', '5-FU', 'Acetylsalicylic acid', 'notacompoundxyz'];
+    const res = await runOperation({ op, steps: planSteps(op, {}), items, storeRoot: root, client });
+    expect(res.state).toBe('done');
+    const ids = (n: string) => (res.results.get(n) ?? []).map((r) => r['chembl_id']).sort();
+    expect(ids('Gleevec')).toEqual(['CHEMBL1642', 'CHEMBL941']);
+    expect(ids('gleevec')).toEqual(ids('Gleevec'));
+    expect(ids('5-FU')).toContain('CHEMBL185');
+    expect(ids('Acetylsalicylic acid')).toContain('CHEMBL25');
+    expect(ids('notacompoundxyz')).toEqual([]);
+  });
+});

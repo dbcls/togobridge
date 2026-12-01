@@ -14,7 +14,7 @@ import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 
 import { derivedColumns, sourceValues } from '../join/join.js';
-import { findOperation, recipeRunnable } from '../ops/registry.js';
+import { bundleResolutions, findOperation, recipeRunnable } from '../ops/registry.js';
 import { PLAN_ID_RE, PlanError, buildPlan, listPlans, readPlan, type Plan } from '../plan/plan.js';
 import { discardPlan, executePlan } from '../plan/run.js';
 import { loadBundle } from '../recipes/loader.js';
@@ -75,14 +75,16 @@ export function registerPlanTools(server: McpServer): void {
     {
       title: 'レシピと変換の一覧',
       description:
-        '公開データから属性を取ってくる手順（レシピ）と、ID の変換・遺伝子記号の解決の一覧を返します。kind を指定すると、その種類の列に使えるものだけを返します。' +
+        '公開データから属性を取ってくる手順（レシピ）と、ID の変換・名前の解決（遺伝子記号、化合物名）の一覧を返します。kind を指定すると、その種類の列に使えるものだけを返します。' +
         'ここにない問い合わせは TogoBridge では行わず、TogoMCP を使ってください。',
       inputSchema: { kind: z.enum(KINDS).optional().describe('列の種類（open_table の結果に出る種類）') },
       annotations: { readOnlyHint: true },
     },
     async ({ kind }) => {
-      const recipes = loadBundle().recipes.filter((r) => recipeRunnable(r) && (kind === undefined || r.input.kind === kind));
-      return respond('list_recipes', recipeLines(recipes, kind));
+      const bundle = loadBundle();
+      const fits = (r: { input: { kind: string } }) => kind === undefined || r.input.kind === kind;
+      const recipes = bundle.recipes.filter((r) => r.use === undefined && recipeRunnable(r) && fits(r));
+      return respond('list_recipes', recipeLines(recipes, kind, bundleResolutions(bundle).filter(fits)));
     },
   );
 
@@ -98,7 +100,7 @@ export function registerPlanTools(server: McpServer): void {
       inputSchema: {
         table: TABLE,
         column: z.string().min(1).describe('識別子・名称として確定した列、または変換で加わった列の名前'),
-        step: STEP.describe('recipe:<レシピ ID>、convert:<変換先の種類>、resolve:gene_symbol（list_recipes で確認）'),
+        step: STEP.describe('recipe:<レシピ ID>、convert:<変換先の種類>、resolve:gene_symbol、resolve:compound_name（list_recipes で確認）'),
         params: z.record(z.string()).optional().describe('レシピのパラメータ（名前 → 値）'),
         execute: z.boolean().optional(),
       },

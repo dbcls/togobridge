@@ -215,7 +215,7 @@ describe('plans', () => {
     const c = await connect();
     const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     const b = JSON.parse(readFileSync('recipes/bundle.json', 'utf8'));
-    b.recipes[0].sha256 = '0'.repeat(64);
+    b.recipes.find((r: { id: string }) => r.id === 'uniprot_go_terms').sha256 = '0'.repeat(64);
     const alt = join(data, 'bundle.json');
     writeFileSync(alt, JSON.stringify(b));
     process.env['TOGOBRIDGE_RECIPE_BUNDLE'] = alt;

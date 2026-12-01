@@ -36,7 +36,7 @@ export const STATE_LABEL_JA: Record<PlanState, string> = {
   discarded: '取り消し済み',
 };
 
-export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind): string {
+export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind, resolutions: readonly BundleRecipe[] = []): string {
   const lines: string[] = [];
   if (recipes.length === 0) lines.push('条件に合うレシピはありません。ほかの問い合わせは TogoMCP を使ってください。');
   else {
@@ -52,6 +52,10 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind)
     const targets = conversionTargets(kind);
     if (targets.length > 0) lines.push(`ID の変換（TogoID、1対多は行を増やして保持）: ${targets.map((t) => `convert:${t}（${KIND_LABEL_JA[t]}）`).join('、')}`);
     if (kind === 'gene_symbol') lines.push('遺伝子記号から HGNC ID: resolve:gene_symbol（TogoID、変換できなかった記号だけ HGNC）。そのあと hgnc_id の列から convert:uniprot などで変換できます。');
+  }
+  for (const r of resolutions) {
+    const out = 'expand' in r.output ? `、新しい列 ${r.output.columns[0]?.name ?? ''} から次の手順へ` : '';
+    lines.push(`名前の解決: resolve:${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列、完全一致のみ${out}）`);
   }
   lines.push('次は plan_fetch(table, column, step) で送信計画を作ります。');
   return lines.join('\n');

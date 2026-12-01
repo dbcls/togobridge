@@ -230,5 +230,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   `src/fetch/{batch,togoid,hgnc}.ts`, expand (1:N) join and chaining on
   derived columns. Tests in `tests/convert.test.ts`; live check in
   `tests/fetch.live.test.ts`.
-- [ ] Compound name → ChEMBL ID (`bif_or`), then the remaining recipes.
+- [x] Compound name → ChEMBL ID (specs §5.5): `resolve:compound_name`, a
+  bundle entry with `use: resolve` (`recipes/compound_name.yaml`), binder
+  `bif_or` with `normalize: lowercase`, expand join. Tests in
+  `tests/compound.test.ts`; live check in `tests/fetch.live.test.ts`.
+- [ ] The remaining recipes.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
