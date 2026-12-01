@@ -1,0 +1,88 @@
+/**
+ * Fixed-form Japanese text for model-visible results about recipes and
+ * plans. Only names, counts, rates and states; never items or values
+ * (CLAUDE.md hard rule 1).
+ */
+
+import type { Plan, PlanState } from '../plan/plan.js';
+import type { BundleRecipe } from '../recipes/types.js';
+import { KIND_LABEL_JA } from '../table/classify.js';
+
+const MAX_NAME = 40;
+
+export function short(s: string): string {
+  return s.length > MAX_NAME ? `${s.slice(0, MAX_NAME - 1)}…` : s;
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '（不明）';
+  }
+}
+
+function pct(n: number, d: number): string {
+  return d === 0 ? '—' : `${((100 * n) / d).toFixed(1)}%`;
+}
+
+export const STATE_LABEL_JA: Record<PlanState, string> = {
+  planned: '確認待ち（未送信）',
+  running: '実行中',
+  done: '完了',
+  partial: '一部未取得',
+  failed: '失敗',
+  discarded: '取り消し済み',
+};
+
+export function recipeLines(recipes: readonly BundleRecipe[]): string {
+  if (recipes.length === 0) return '条件に合うレシピはありません。ほかの問い合わせは TogoMCP を使ってください。';
+  const lines = [`使えるレシピ（${recipes.length}件）`];
+  for (const r of recipes.slice(0, 20)) {
+    lines.push(`- ${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列）`);
+    for (const p of r.params) lines.push(`  パラメータ ${p.name}: ${p.label_ja}${p.default !== undefined ? `（既定 ${p.default}）` : '（必須）'}`);
+  }
+  lines.push('次は plan_fetch(table, column, recipe) で送信計画を作ります。');
+  return lines.join('\n');
+}
+
+function head(p: Plan): string[] {
+  const params = Object.entries(p.params).map(([k, v]) => `${k}=${v}`).join('、');
+  return [
+    `- 手順: ${p.recipe.title_ja}（レシピ ${p.recipe.id} 版${p.recipe.version}${params ? `、${params}` : ''}）`,
+    `- 送信先: ${host(p.endpoint)}`,
+    `- 元の列: 表 ${p.source.table} の列 ${short(p.source.column)}`,
+  ];
+}
+
+export function planCreatedText(p: Plan, confirm: boolean): string {
+  const c = p.counts;
+  const lines = [
+    `送信計画 ${p.id} を作りました（まだ送信していません）。`,
+    ...head(p),
+    `- 異なる値 ${c.n_distinct}件: 送る項目 ${c.n_items}件（${c.n_batches}回に分けて送信）、形式が合わず送らない ${c.n_rejected}件`,
+  ];
+  if (c.n_items === 0) lines.push('送る項目がないため、この計画は実行できません。列の種類が正しいか確認してください。');
+  else if (!confirm) lines.push('送信前の確認を省略する設定です。plan_fetch を execute=true で呼ぶか、確認画面の「送信する」で実行できます。');
+  else lines.push('利用者が確認画面で項目の一覧と問い合わせを確認し、「送信する」を押すのを待ってください（送信は画面からしかできません）。そのあと get_plan_status で結果を確認します。');
+  return lines.join('\n');
+}
+
+export function planStatusText(p: Plan): string {
+  const c = p.counts;
+  const lines = [`送信計画 ${p.id}: ${STATE_LABEL_JA[p.state]}`, ...head(p)];
+  lines.push(`- 送る項目 ${c.n_items}件、形式が合わず送らない ${c.n_rejected}件`);
+  const r = p.result;
+  if (r) {
+    const without = c.n_items - r.n_pending - r.n_with_rows;
+    lines.push(
+      `- 結果あり ${r.n_with_rows}件（異なる値の ${pct(r.n_with_rows, c.n_distinct)}）、結果なし ${without}件、未取得 ${r.n_pending}件`,
+      `- 取得した行 ${r.n_rows}行、送信 ${r.n_batches_sent}回（失敗・未実施 ${r.n_batches_failed}回）、以前の結果を再利用 ${r.n_cached}件`,
+    );
+    if (r.unmatched_rows > 0) lines.push(`- 注意: 項目に対応づけられなかった行が ${r.unmatched_rows}行あり、除きました。`);
+  }
+  if (p.error) lines.push(`- ${p.error}`);
+  if (p.state === 'partial' || p.state === 'failed') lines.push('未取得の分は、確認画面の「未取得の分を再送信」で送り直せます（取得済みの分は送りません）。');
+  if (p.state === 'planned') lines.push('利用者が確認画面で「送信する」を押すのを待っています。');
+  return lines.join('\n');
+}

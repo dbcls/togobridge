@@ -8,8 +8,10 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { withRead } from '../db/store.js';
 import { quoteIdent } from '../table/ingest.js';
 import { readManifest } from '../table/manifest.js';
+import { listPlans, type Plan } from '../plan/plan.js';
 import { getStoreDir } from '../workspace.js';
-import { modelText } from './result.js';
+import { STATE_LABEL_JA } from './messages.js';
+import { respond } from './result.js';
 
 const MAX_LISTED = 30;
 
@@ -22,7 +24,7 @@ export interface WorkTable {
 export async function listTables(): Promise<WorkTable[]> {
   const counted = await withRead(await getStoreDir(), (con) => {
     const names = con
-      .query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name`)
+      .query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' AND NOT starts_with(table_name, '_') ORDER BY table_name`)
       .toArray()
       .map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['table_name']));
     return names.map((name: string) => ({
@@ -46,15 +48,30 @@ export function formatTables(tables: WorkTable[]): string {
   return `作業中の表（${tables.length}件）\n${shown.join('\n')}${more}`;
 }
 
+const MAX_PLANS_LISTED = 15;
+
+export function formatPlans(plans: readonly Plan[]): string {
+  const live = plans.filter((p) => p.state !== 'discarded');
+  if (live.length === 0) return '';
+  const shown = live
+    .slice(-MAX_PLANS_LISTED)
+    .map((p) => `- ${p.id}: ${p.recipe.id}（表 ${p.source.table}）${STATE_LABEL_JA[p.state]}、項目 ${p.counts.n_items}件`);
+  const more = live.length > MAX_PLANS_LISTED ? `\n（ほか${live.length - MAX_PLANS_LISTED}件）` : '';
+  return `送信計画（${live.length}件、新しいもの${Math.min(live.length, MAX_PLANS_LISTED)}件を表示）\n${shown.join('\n')}${more}`;
+}
+
 export function registerListWork(server: McpServer): void {
   server.registerTool(
     'list_work',
     {
       title: '作業の一覧',
-      description: '作業中の表の名前、行数、列の役割が確定済みかを返します。会話を再開するときに最初に呼びます。',
+      description: '作業中の表の名前、行数、列の役割が確定済みか、送信計画とその状態を返します。会話を再開するときに最初に呼びます。',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => modelText(formatTables(await listTables())),
+    async () => {
+      const plans = formatPlans(await listPlans());
+      return respond('list_work', [formatTables(await listTables()), plans].filter((s) => s.length > 0).join('\n\n'));
+    },
   );
 }

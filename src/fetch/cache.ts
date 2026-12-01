@@ -14,7 +14,8 @@ import { createHash } from 'node:crypto';
 
 import { withRead, withWrite, type Connection } from '../db/store.js';
 
-export const CACHE_TABLE = 'fetch_cache';
+/** Leading underscore: ingested table names never start with one (table/ingest.ts). */
+export const CACHE_TABLE = '_fetch_cache';
 
 export type Row = Record<string, string>;
 

@@ -16,7 +16,7 @@ import { RESOURCE_MIME_TYPE, registerAppResource } from '@modelcontextprotocol/e
 
 import { VERSION } from '../version.js';
 
-export type ViewName = 'columns';
+export type ViewName = 'columns' | 'confirm';
 
 export function viewUri(name: ViewName): string {
   return `ui://togobridge/${name}-${VERSION}.html`;

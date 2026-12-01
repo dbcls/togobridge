@@ -10,6 +10,8 @@
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
+import { appendSendLog } from '../plan/sendlog.js';
+
 export const MODEL_RESULT_MAX_BYTES = 2048;
 
 export class ResultTooLargeError extends Error {}
@@ -29,4 +31,21 @@ export function modelText(text: string): CallToolResult {
     };
   }
   return { content: [{ type: 'text', text }] };
+}
+
+/**
+ * A model-visible result that is also written to the send log
+ * (仕様書2.2（８）: the text returned to the model is recorded).
+ */
+export async function respond(
+  tool: string,
+  text: string,
+  extra: { isError?: boolean; structuredContent?: Record<string, unknown> } = {},
+): Promise<CallToolResult> {
+  const r = modelText(text);
+  const shown = r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+  await appendSendLog({ type: 'model_text', tool, text: shown });
+  if (extra.isError) r.isError = true;
+  if (extra.structuredContent) r.structuredContent = extra.structuredContent;
+  return r;
 }

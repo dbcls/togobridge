@@ -13,14 +13,14 @@ import { IngestError } from '../table/ingest.js';
 import { readManifest, writeManifest } from '../table/manifest.js';
 import { columnLine, openTable, summarizeOpen } from '../table/open.js';
 import { registerView, viewUri } from '../ui/views.js';
-import { modelText } from './result.js';
+import { respond } from './result.js';
 
 const ROLES = ['identifier', 'name', 'measurement', 'categorical', 'opaque', 'unknown'] as const satisfies readonly ColumnRole[];
 const KINDS = Object.keys(KIND_LABEL_JA) as [ColumnKind, ...ColumnKind[]];
 const TABLE = z.string().regex(/^[a-z_][a-z0-9_]{0,63}$/);
 
 function errorText(text: string) {
-  return { ...modelText(text), isError: true };
+  return respond('open_table', text, { isError: true });
 }
 
 export function registerOpenTable(server: McpServer): void {
@@ -44,8 +44,7 @@ export function registerOpenTable(server: McpServer): void {
     async ({ path, sheet }) => {
       try {
         const { manifest, other_sheets } = await openTable(path, sheet);
-        const r = modelText(summarizeOpen(manifest, other_sheets));
-        return { ...r, structuredContent: { table: manifest.table } };
+        return await respond('open_table', summarizeOpen(manifest, other_sheets), { structuredContent: { table: manifest.table } });
       } catch (e) {
         if (e instanceof IngestError) return errorText(e.message);
         console.error('[TogoBridge] open_table failed:', e);
@@ -120,7 +119,7 @@ export function registerOpenTable(server: McpServer): void {
           ? `外部に送れる列: ${sendable.map((c) => c.name).join('、')}`
           : '外部に送れる列はありません（識別子・名称の列がないため）。',
       ];
-      return modelText(lines.join('\n'));
+      return respond('set_column_roles', lines.join('\n'));
     },
   );
 }
