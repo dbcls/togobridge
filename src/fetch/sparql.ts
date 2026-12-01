@@ -1,78 +1,23 @@
 /**
- * Run one SPARQL step of a recipe over many items (docs/specs.md §8,
- * CLAUDE.md hard rule 9: batches, not loops).
- *
- * 1. Distinct items; those not matching the recipe's input pattern are
- *    rejected (never sent; reported as unresolved by the caller).
- * 2. Cache hits are taken from the store and not sent.
- * 3. The rest is split into batches of the step's batch_size and sent with
- *    bounded concurrency through HttpClient. Each batch is reported to
- *    `onBatch` as soon as it finishes (the plan executor writes the send
- *    log from it).
- * 4. After the network work, completed items are written to the cache in
- *    one store write. Batches that failed or were not started before the
- *    deadline leave their items pending, and the step is `partial`.
+ * SPARQL steps (docs/specs.md §8): a StepFetcher that binds a batch of
+ * items into the recipe query's VALUES block, POSTs it, and maps result
+ * rows back to items with the recipe's key_regex. `runSparqlStep` runs one
+ * step of a bundle recipe over many items (rejecting items that do not
+ * match the input pattern) through src/fetch/batch.ts.
  *
  * This module does not decide whether sending is allowed: the caller runs
  * it only for an approved plan (specs §6).
  */
 
+import { createHash } from 'node:crypto';
+
 import { bindValues, partitionItems } from '../recipes/bind.js';
 import type { BundleRecipe, BundleSparqlStep } from '../recipes/types.js';
-import { cacheKey, cacheLookup, cacheStore, type CacheEntry, type Row } from './cache.js';
-import { FetchError, type FetchErrorKind, type HttpClient } from './http.js';
+import { runBatched, type BatchRecord, type BatchedResult, type StepFetcher, type StepState } from './batch.js';
+import { cacheKey, type Row } from './cache.js';
+import type { HttpClient } from './http.js';
 
-export type StepState = 'done' | 'partial' | 'failed';
-
-export interface BatchRecord {
-  index: number;
-  items: string[];
-  status: 'ok' | 'failed' | 'skipped';
-  endpoint: string;
-  query_sha256: string;
-  http_status?: number;
-  attempts: number;
-  n_rows: number;
-  error_kind?: FetchErrorKind;
-  started_at?: string;
-  finished_at?: string;
-}
-
-export interface StepRunInput {
-  recipe: BundleRecipe;
-  stepIndex: number;
-  items: readonly string[];
-  params?: Readonly<Record<string, string>>;
-  /** Store root (workspace `db/`), for the cache. */
-  storeRoot: string;
-  client: HttpClient;
-  /** database key → endpoint URL (settings `endpoint_overrides`). */
-  endpointOverrides?: Readonly<Record<string, string>>;
-  /** Batches in flight at once (default 2; the client also limits per host). */
-  concurrency?: number;
-  /** Wall-clock budget for the whole step; batches not started by then stay pending. */
-  deadlineMs?: number;
-  useCache?: boolean;
-  onBatch?: (rec: BatchRecord) => void | Promise<void>;
-  /** Clock, for tests. */
-  now?: () => number;
-}
-
-export interface StepRunResult {
-  state: StepState;
-  endpoint: string;
-  cache_key: string;
-  n_items: number;
-  rejected: string[];
-  cached: string[];
-  fetched: string[];
-  pending: string[];
-  batches: BatchRecord[];
-  /** Result rows per resolved item (cached or fetched); items without rows map to []. */
-  results: Map<string, Row[]>;
-  /** Rows whose key variable did not map back to an item of their batch (dropped). */
-  unmatched_rows: number;
-}
+export type { BatchRecord, StepState };
 
 export class StepError extends Error {}
 
@@ -82,11 +27,13 @@ export function sparqlStep(recipe: BundleRecipe, stepIndex: number): BundleSparq
   return s;
 }
 
+type ParamDecl = { name: string; pattern: string; default?: string };
+
 /** The step's query with its parameters bound (items still at the example's anchor). */
-export function paramQuery(recipe: BundleRecipe, step: BundleSparqlStep, params: Readonly<Record<string, string>>): string {
+export function paramQuery(decls: readonly ParamDecl[], step: Pick<BundleSparqlStep, 'query' | 'params'>, params: Readonly<Record<string, string>>): string {
   let q = step.query;
   for (const p of step.params) {
-    const def = recipe.params.find((d) => d.name === p.name);
+    const def = decls.find((d) => d.name === p.name);
     if (!def) throw new StepError(`parameter ${p.name} is not declared`);
     const value = params[p.name] ?? def.default;
     if (value === undefined) throw new StepError(`parameter ${p.name} is required`);
@@ -96,7 +43,7 @@ export function paramQuery(recipe: BundleRecipe, step: BundleSparqlStep, params:
 }
 
 /** Group rows by the input item their key variable names. */
-export function rowsByItem(rows: readonly Row[], step: BundleSparqlStep, batch: readonly string[]): { byItem: Map<string, Row[]>; unmatched: number } {
+export function rowsByItem(rows: readonly Row[], step: Pick<BundleSparqlStep, 'bind'>, batch: readonly string[]): { byItem: Map<string, Row[]>; unmatched: number } {
   const key = new RegExp(`^(?:${step.bind.key_regex})$`, 'u');
   const inBatch = new Set(batch);
   const byItem = new Map<string, Row[]>(batch.map((it) => [it, []]));
@@ -109,94 +56,80 @@ export function rowsByItem(rows: readonly Row[], step: BundleSparqlStep, batch: 
   return { byItem, unmatched };
 }
 
+export interface SparqlFetcherInput {
+  client: HttpClient;
+  endpoint: string;
+  step: Pick<BundleSparqlStep, 'query_sha256' | 'bind' | 'batch_size'>;
+  /** Query with parameters bound. */
+  template: string;
+  inputPattern: string;
+  cacheKey: string;
+}
+
+export function sparqlFetcher(i: SparqlFetcherInput): StepFetcher {
+  return {
+    endpoint: i.endpoint,
+    cacheKey: i.cacheKey,
+    querySha256: createHash('sha256').update(i.template, 'utf8').digest('hex'),
+    batchSize: i.step.batch_size,
+    async fetch(items, timeoutMs) {
+      const q = bindValues(i.template, i.step.bind.variable, i.step.bind.term, items, i.inputPattern);
+      const res = await i.client.sparqlSelect(i.endpoint, q, timeoutMs);
+      const g = rowsByItem(res.rows, i.step, items);
+      return { byItem: g.byItem, unmatched: g.unmatched, http_status: res.status, attempts: res.attempts, n_rows: res.rows.length };
+    },
+  };
+}
+
+export interface StepRunInput {
+  recipe: BundleRecipe;
+  stepIndex: number;
+  items: readonly string[];
+  params?: Readonly<Record<string, string>>;
+  /** Store root (workspace `db/`), for the cache. */
+  storeRoot: string;
+  client: HttpClient;
+  /** database key → endpoint URL (settings `endpoint_overrides`). */
+  endpointOverrides?: Readonly<Record<string, string>>;
+  concurrency?: number;
+  /** Wall-clock budget for the whole step; batches not started by then stay pending. */
+  deadlineMs?: number;
+  useCache?: boolean;
+  onBatch?: (rec: BatchRecord) => void | Promise<void>;
+  now?: () => number;
+}
+
+export interface StepRunResult extends BatchedResult {
+  n_items: number;
+  rejected: string[];
+}
+
 export async function runSparqlStep(input: StepRunInput): Promise<StepRunResult> {
-  const { recipe, client } = input;
+  const { recipe } = input;
   const now = input.now ?? Date.now;
   const step = sparqlStep(recipe, input.stepIndex);
   const params = input.params ?? {};
   const endpoint = input.endpointOverrides?.[step.database] ?? step.endpoint;
-  const key = cacheKey(recipe.id, recipe.version, step.query_sha256, params);
-  const template = paramQuery(recipe, step, params);
   const deadline = input.deadlineMs !== undefined ? now() + input.deadlineMs : Infinity;
-
   const distinct = [...new Set(input.items)];
   const { ok, rejected } = partitionItems(distinct, recipe.input.pattern);
-
-  const results = new Map<string, Row[]>();
-  const cached = input.useCache === false ? new Map<string, Row[]>() : await cacheLookup(input.storeRoot, key, endpoint, ok);
-  for (const [it, rows] of cached) results.set(it, rows);
-  const toSend = ok.filter((it) => !cached.has(it));
-
-  const size = Math.max(1, step.batch_size);
-  const batches: string[][] = [];
-  for (let i = 0; i < toSend.length; i += size) batches.push(toSend.slice(i, i + size));
-
-  const records: BatchRecord[] = new Array(batches.length);
-  const fresh: CacheEntry[] = [];
-  let unmatched = 0;
-  let next = 0;
-
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next++;
-      const items = batches[index];
-      if (!items) return;
-      const base = { index, items, endpoint, query_sha256: step.query_sha256 };
-      let rec: BatchRecord;
-      const remaining = deadline - now();
-      if (remaining <= 0) {
-        rec = { ...base, status: 'skipped', attempts: 0, n_rows: 0 };
-      } else {
-        const started_at = new Date().toISOString();
-        try {
-          const q = bindValues(template, step.bind.variable, step.bind.term, items, recipe.input.pattern);
-          const res = await client.sparqlSelect(endpoint, q, Number.isFinite(remaining) ? Math.max(1, Math.floor(remaining)) : undefined);
-          const g = rowsByItem(res.rows, step, items);
-          unmatched += g.unmatched;
-          for (const [it, rows] of g.byItem) {
-            results.set(it, rows);
-            fresh.push({ item: it, rows });
-          }
-          rec = { ...base, status: 'ok', http_status: res.status, attempts: res.attempts, n_rows: res.rows.length, started_at, finished_at: new Date().toISOString() };
-        } catch (e) {
-          if (!(e instanceof FetchError)) throw e;
-          rec = {
-            ...base,
-            status: 'failed',
-            attempts: e.attempts,
-            n_rows: 0,
-            error_kind: e.kind,
-            ...(e.status !== undefined ? { http_status: e.status } : {}),
-            started_at,
-            finished_at: new Date().toISOString(),
-          };
-        }
-      }
-      records[index] = rec;
-      await input.onBatch?.(rec);
-    }
-  };
-
-  const n = Math.max(1, Math.min(input.concurrency ?? 2, batches.length));
-  await Promise.all(Array.from({ length: n }, worker));
-
-  if (input.useCache !== false) await cacheStore(input.storeRoot, key, endpoint, fresh);
-
-  const fetched = fresh.map((e) => e.item);
-  const pending = records.filter((r) => r.status !== 'ok').flatMap((r) => r.items);
-  const resolved = cached.size + fetched.length;
-  const state: StepState = pending.length === 0 ? 'done' : resolved > 0 ? 'partial' : 'failed';
-  return {
-    state,
+  const fetcher = sparqlFetcher({
+    client: input.client,
     endpoint,
-    cache_key: key,
-    n_items: distinct.length,
-    rejected,
-    cached: [...cached.keys()],
-    fetched,
-    pending,
-    batches: records,
-    results,
-    unmatched_rows: unmatched,
-  };
+    step,
+    template: paramQuery(recipe.params, step, params),
+    inputPattern: recipe.input.pattern,
+    cacheKey: cacheKey(recipe.id, recipe.version, step.query_sha256, params),
+  });
+  const res = await runBatched({
+    fetcher,
+    items: ok,
+    storeRoot: input.storeRoot,
+    deadline,
+    now,
+    ...(input.concurrency !== undefined ? { concurrency: input.concurrency } : {}),
+    ...(input.useCache !== undefined ? { useCache: input.useCache } : {}),
+    ...(input.onBatch ? { onBatch: input.onBatch } : {}),
+  });
+  return { ...res, n_items: distinct.length, rejected };
 }

@@ -1,0 +1,179 @@
+/**
+ * The operations a plan can run (src/ops/types.ts):
+ *
+ *   recipe:<id>                 a recipe from recipes/bundle.json
+ *   convert:<target kind>       ID → ID through TogoID, 1:N preserved
+ *                               (gene IDs among themselves; ChEMBL ↔ PubChem)
+ *   resolve:gene_symbol         gene symbol → HGNC ID: TogoID for approved
+ *                               symbols, then HGNC REST (previous symbol,
+ *                               then alias) for the symbols TogoID missed;
+ *                               ambiguous aliases are listed, not guessed
+ *
+ * Routes were checked against the TogoID API on 2026-12-01: every pair of
+ * uniprot, ensembl_gene, hgnc, ncbigene converts directly; hgnc_symbol
+ * converts only to hgnc; chembl_compound ↔ pubchem_compound.
+ *
+ * Endpoints can be overridden with `endpoint_overrides` keys `togoid` and
+ * `hgnc` (local mirrors, tests), like SPARQL databases.
+ */
+
+import { createHash } from 'node:crypto';
+
+import type { Bundle, BundleRecipe } from '../recipes/types.js';
+import type { ColumnKind } from '../table/classify.js';
+import type { Operation, OpStep } from './types.js';
+
+export const TOGOID_ENDPOINT = 'https://api.togoid.dbcls.jp/convert';
+export const HGNC_ENDPOINT = 'https://rest.genenames.org/fetch';
+
+const UNIPROT = '[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}';
+
+interface TogoidKind {
+  dataset: string;
+  /** Items sent: full-match pattern. */
+  pattern: string;
+  /** Output: pattern of a converted value (after the prefix) and the prefix added. */
+  out: string;
+  prefix: string;
+  /** Result column name for a conversion to this kind. */
+  column: string;
+}
+
+export const TOGOID_KINDS: Partial<Record<ColumnKind, TogoidKind>> = {
+  uniprot: { dataset: 'uniprot', pattern: `(?:${UNIPROT})(?:-[0-9]+)?`, out: `(?:${UNIPROT})(?:-[0-9]+)?`, prefix: '', column: 'uniprot' },
+  ensembl_gene: { dataset: 'ensembl_gene', pattern: 'ENS[A-Z]*G[0-9]{11}(?:\\.[0-9]+)?', out: 'ENS[A-Z]*G[0-9]{11}(?:\\.[0-9]+)?', prefix: '', column: 'ensembl_gene' },
+  hgnc_id: { dataset: 'hgnc', pattern: 'HGNC:[0-9]{1,6}', out: '[0-9]{1,6}', prefix: 'HGNC:', column: 'hgnc_id' },
+  ncbigene: { dataset: 'ncbigene', pattern: '[0-9]{1,10}', out: '[0-9]{1,10}', prefix: '', column: 'ncbigene' },
+  chembl: { dataset: 'chembl_compound', pattern: 'CHEMBL[0-9]+', out: 'CHEMBL[0-9]+', prefix: '', column: 'chembl_id' },
+  pubchem_cid: { dataset: 'pubchem_compound', pattern: '[0-9]{1,12}', out: '[0-9]{1,12}', prefix: '', column: 'pubchem_cid' },
+};
+
+const GENE_KINDS: ColumnKind[] = ['uniprot', 'ensembl_gene', 'hgnc_id', 'ncbigene'];
+const COMPOUND_KINDS: ColumnKind[] = ['chembl', 'pubchem_cid'];
+
+export function conversionTargets(source: ColumnKind): ColumnKind[] {
+  for (const group of [GENE_KINDS, COMPOUND_KINDS]) if (group.includes(source)) return group.filter((k) => k !== source);
+  return [];
+}
+
+/** Gene symbols as written in tables: a letter, then letters, digits, '.', '-', '_' (at most 30). */
+export const GENE_SYMBOL_PATTERN = '[A-Za-z][A-Za-z0-9._-]{0,29}';
+
+const sha = (o: unknown) => createHash('sha256').update(JSON.stringify(o), 'utf8').digest('hex');
+
+type Overrides = Readonly<Record<string, string>>;
+
+export function convertOp(source: ColumnKind, target: ColumnKind, overrides: Overrides = {}): Operation | undefined {
+  const s = TOGOID_KINDS[source];
+  const t = TOGOID_KINDS[target];
+  if (!s || !t || !conversionTargets(source).includes(target)) return undefined;
+  const step: OpStep = {
+    type: 'togoid',
+    endpoint: overrides['togoid'] ?? TOGOID_ENDPOINT,
+    route: [s.dataset, t.dataset],
+    target_pattern: t.out,
+    target_prefix: t.prefix,
+    batch_size: 500,
+  };
+  const def = { v: 1, source, target, route: step.route, out: t.out, prefix: t.prefix };
+  return {
+    kind: 'convert',
+    id: `convert:${source}:${target}`,
+    short: `convert_${target}`,
+    version: 1,
+    sha256: sha(def),
+    title_ja: `ID の変換（TogoID）`,
+    summary_ja: '識別子を別のデータベースの識別子に変換します。1つの ID が複数に対応する場合は、行を増やしてすべて残します。',
+    input: { kind: source, pattern: s.pattern },
+    params: [],
+    steps: [step],
+    output: { mode: 'expand', kind: target, columns: [{ var: 'id', name: t.column, transform: 'none' }] },
+  };
+}
+
+export function resolveGeneSymbolOp(overrides: Overrides = {}): Operation {
+  const steps: OpStep[] = [
+    {
+      type: 'togoid',
+      endpoint: overrides['togoid'] ?? TOGOID_ENDPOINT,
+      route: ['hgnc_symbol', 'hgnc'],
+      target_pattern: '[0-9]{1,6}',
+      target_prefix: 'HGNC:',
+      batch_size: 500,
+    },
+    { type: 'hgnc_symbol', endpoint: overrides['hgnc'] ?? HGNC_ENDPOINT, batch_size: 1 },
+  ];
+  const def = { v: 1, steps: steps.map((s) => ({ ...s, endpoint: undefined })) };
+  return {
+    kind: 'resolve',
+    id: 'resolve:gene_symbol',
+    short: 'resolve_gene',
+    version: 1,
+    sha256: sha(def),
+    title_ja: '遺伝子記号から HGNC ID へ（TogoID、HGNC）',
+    summary_ja:
+      '承認済みの遺伝子記号は TogoID で HGNC ID に変換します。変換できなかった記号だけを HGNC に問い合わせ、以前の記号、別名の順に調べます。別名が複数の遺伝子に当たる場合は推測せず「あいまい」とします。',
+    input: { kind: 'gene_symbol', pattern: GENE_SYMBOL_PATTERN },
+    params: [],
+    steps,
+    output: {
+      mode: 'expand',
+      kind: 'hgnc_id',
+      columns: [
+        { var: 'id', name: 'hgnc_id', transform: 'none' },
+        { var: 'symbol', name: 'hgnc_symbol', transform: 'none' },
+        { var: 'match', name: 'hgnc_match', transform: 'none' },
+      ],
+    },
+  };
+}
+
+export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides = {}): Operation {
+  return {
+    kind: 'recipe',
+    id: r.id,
+    short: r.id,
+    version: r.version,
+    sha256: r.sha256,
+    title_ja: r.title_ja,
+    summary_ja: r.summary_ja,
+    input: r.input,
+    params: r.params,
+    steps: r.steps.map((s) => {
+      if (s.type !== 'sparql') throw new Error(`recipe ${r.id}: step type ${s.type} is not supported yet`);
+      return { ...s, endpoint: overrides[s.database] ?? s.endpoint };
+    }),
+    output: { mode: 'aggregate', aggregate: r.output.aggregate, columns: r.output.columns },
+    togomcp_ref: bundle.togomcp_ref,
+  };
+}
+
+export function recipeRunnable(r: BundleRecipe): boolean {
+  return r.steps.length > 0 && r.steps.every((s) => s.type === 'sparql');
+}
+
+/**
+ * The operation for a plan_fetch `step`:
+ *   recipe:<id> | <id>            a recipe
+ *   convert:<target kind>         conversion from the column's kind
+ *   resolve:gene_symbol
+ */
+export function findOperation(step: string, sourceKind: ColumnKind | undefined, bundle: Bundle, overrides: Overrides = {}): Operation | undefined {
+  if (step.startsWith('convert:')) {
+    const target = step.slice('convert:'.length) as ColumnKind;
+    return sourceKind ? convertOp(sourceKind, target, overrides) : undefined;
+  }
+  if (step === 'resolve:gene_symbol') return resolveGeneSymbolOp(overrides);
+  const id = step.startsWith('recipe:') ? step.slice('recipe:'.length) : step;
+  const r = bundle.recipes.find((x) => x.id === id);
+  return r && recipeRunnable(r) ? recipeOp(bundle, r, overrides) : undefined;
+}
+
+/** The operation a stored plan ran, rebuilt from its id (endpoints as recorded in the plan). */
+export function operationById(id: string, bundle: Bundle): Operation | undefined {
+  const m = /^convert:([a-z_]+):([a-z_]+)$/.exec(id);
+  if (m) return convertOp(m[1] as ColumnKind, m[2] as ColumnKind);
+  if (id === 'resolve:gene_symbol') return resolveGeneSymbolOp();
+  const r = bundle.recipes.find((x) => x.id === id);
+  return r && recipeRunnable(r) ? recipeOp(bundle, r) : undefined;
+}

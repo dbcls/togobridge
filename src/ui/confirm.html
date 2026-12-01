@@ -37,7 +37,7 @@
     <div class="items" id="items"></div>
   </div>
   <details id="rejectedBox" hidden><summary>形式が合わないため送らない値（<span id="nrej"></span>件）</summary><div class="items" id="rejected"></div></details>
-  <details><summary>送信する問い合わせ（SPARQL）</summary>
+  <details id="queryBox"><summary>送信する問い合わせ（SPARQL）</summary>
     <div class="note muted">VALUES の行に、上の項目が分割ごとに入ります（例題の値はその位置を示すだけです）。</div>
     <pre id="query"></pre>
   </details>
@@ -62,12 +62,16 @@
     $('summary').textContent = `送信計画 ${plan.id}`;
     $('state').textContent = STATE[plan.state] ?? plan.state;
     const params = Object.entries(plan.params).map(([k, v]) => `${k}=${v}`).join('、');
-    $('recipe').textContent = `${plan.recipe.title_ja}（${plan.recipe.id} 版${plan.recipe.version}${params ? '、' + params : ''}）`;
-    $('endpoint').textContent = plan.endpoint;
+    $('recipe').textContent = `${plan.op.title_ja}（${plan.op.id} 版${plan.op.version}${params ? '、' + params : ''}）`;
+    $('endpoint').textContent = plan.steps.map((s, i) => (plan.steps.length > 1 ? `${i + 1}段目: ` : '') + `${s.endpoint}（${s.label_ja}）`).join('\n');
+    $('endpoint').style.whiteSpace = 'pre-wrap';
     $('source').textContent = `表 ${plan.source.table} の列「${plan.source.column}」`;
     let counts = `送る項目 ${c.n_items}件（${c.n_batches}回に分けて送信）、形式が合わず送らない ${c.n_rejected}件`;
     const r = plan.result;
-    if (r) counts += `\n結果あり ${r.n_with_rows}件、結果なし ${c.n_items - r.n_pending - r.n_with_rows}件、未取得 ${r.n_pending}件`;
+    if (r) {
+      const amb = r.n_ambiguous ?? 0;
+      counts += `\n結果あり ${r.n_with_rows}件、結果なし ${c.n_items - r.n_pending - r.n_with_rows - amb}件、` + (amb ? `あいまい ${amb}件、` : '') + `未取得 ${r.n_pending}件`;
+    }
     $('counts').textContent = counts;
     $('counts').style.whiteSpace = 'pre-wrap';
 
@@ -78,7 +82,9 @@
     $('rejectedBox').hidden = rej.length === 0;
     $('nrej').textContent = String(rej.length);
     $('rejected').textContent = rej.join('\n');
-    $('query').textContent = plan.query_template;
+    const sparql = plan.steps.filter((s) => s.query_template).map((s) => s.query_template);
+    $('queryBox').hidden = sparql.length === 0;
+    $('query').textContent = sparql.join('\n\n');
 
     const send = $('send'), discard = $('discard');
     send.textContent = plan.state === 'planned' ? '送信する' : '未取得の分を再送信';

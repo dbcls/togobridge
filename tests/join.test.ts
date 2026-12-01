@@ -225,7 +225,7 @@ describe('join, summarize, export (list recipe)', () => {
     await openTable(join(data, 'deg.csv'));
     await confirm('deg', 'protein', 'uniprot', ['log2fc']);
     const c = await connect();
-    const r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms', execute: true });
+    const r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms', execute: true });
     expect(r.text).toContain('そのまま実行しました');
   });
 
@@ -315,7 +315,7 @@ describe('numeric summary, low support and the 10-fold check (example 1)', () =>
     await openTable(join(data, 'screen.csv'));
     await confirm('screen', 'chembl_id', 'chembl', ['ic50_nM']);
     const c = await connect();
-    const r = await call(c, 'plan_fetch', { table: 'screen', column: 'chembl_id', recipe: 'fake_ic50', execute: true });
+    const r = await call(c, 'plan_fetch', { table: 'screen', column: 'chembl_id', step: 'recipe:fake_ic50', execute: true });
     expect(r.text).toContain('そのまま実行しました');
   });
 
@@ -333,7 +333,7 @@ describe('numeric summary, low support and the 10-fold check (example 1)', () =>
   it('refuses a comparison with a list recipe or an unknown column', async () => {
     const c = await connect();
     expect((await call(c, 'summarize', { table: 'screen', compare: { column: 'nope', recipe: 'fake_ic50' } })).isError).toBe(true);
-    expect((await call(c, 'summarize', { table: 'deg', compare: { column: 'log2fc', recipe: 'uniprot_go_terms' } })).isError).toBe(true);
+    expect((await call(c, 'summarize', { table: 'deg', compare: { column: 'log2fc', step: 'recipe:uniprot_go_terms' } })).isError).toBe(true);
   });
 
   it('exports the literature summary columns as numbers', async () => {

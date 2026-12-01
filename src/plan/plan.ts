@@ -15,15 +15,14 @@ import { closeSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { withRead } from '../db/store.js';
+import { planSteps, type PlanStep } from '../ops/execute.js';
+import type { Operation, OpKind } from '../ops/types.js';
 import { partitionItems } from '../recipes/bind.js';
-import { paramQuery, sparqlStep } from '../fetch/sparql.js';
-import { cacheKey } from '../fetch/cache.js';
-import type { Bundle, BundleRecipe } from '../recipes/types.js';
-import { isMissing } from '../table/classify.js';
-import { quoteIdent } from '../table/ingest.js';
-import { getPlansDir, getStoreDir } from '../workspace.js';
+import type { ColumnKind } from '../table/classify.js';
+import { getPlansDir } from '../workspace.js';
 import { appendSendLog } from './sendlog.js';
+
+export type { PlanStep };
 
 export type PlanState = 'planned' | 'running' | 'done' | 'partial' | 'failed' | 'discarded';
 
@@ -32,10 +31,11 @@ export const PLAN_ID_RE = /^p[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/;
 export interface PlanCounts {
   /** Distinct non-missing values in the column. */
   n_distinct: number;
-  /** Values that do not match the recipe's input pattern (never sent). */
+  /** Values that do not match the operation's input pattern (never sent). */
   n_rejected: number;
   /** Values that may be sent (n_distinct - n_rejected). */
   n_items: number;
+  /** Batches of the first step (later steps send only what earlier ones missed). */
   n_batches: number;
 }
 
@@ -43,14 +43,18 @@ export interface PlanResult {
   n_cached: number;
   n_fetched: number;
   n_pending: number;
-  /** Items with at least one result row. */
+  /** Items with at least one result row (ambiguous ones excluded). */
   n_with_rows: number;
+  /** Items whose result is ambiguous (several candidates, none chosen). */
+  n_ambiguous: number;
   n_rows: number;
   n_batches_sent: number;
   n_batches_failed: number;
   /** Batches that succeeded with zero rows: possible silent failure (specs §9). */
   n_batches_empty: number;
   unmatched_rows: number;
+  /** Items answered by each step (fallback steps answer what earlier ones missed). */
+  per_step: Array<{ n_items: number; n_with_rows: number }>;
   finished_at: string;
 }
 
@@ -58,17 +62,14 @@ export interface Plan {
   id: string;
   created_at: string;
   updated_at: string;
-  step: 'recipe';
-  recipe: { id: string; version: number; sha256: string; title_ja: string };
-  togomcp_ref: string;
+  op: { kind: OpKind; id: string; short: string; version: number; sha256: string; title_ja: string };
+  /** TogoMCP ref the recipe's query came from (recipes only). */
+  togomcp_ref?: string;
   params: Record<string, string>;
-  endpoint: string;
-  query_sha256: string;
-  /** Query with parameters bound; the items' VALUES block is filled per batch. */
-  query_template: string;
-  batch_size: number;
-  /** Where the results are stored (fetch_cache). */
-  cache_key: string;
+  /** Destinations and forms, as shown to the user; the run sends exactly these. */
+  steps: PlanStep[];
+  /** For conversions and resolutions: the kind of the new identifier column. */
+  output_kind?: ColumnKind;
   source: { table: string; column: string };
   counts: PlanCounts;
   items_sha256: string;
@@ -124,74 +125,52 @@ export async function listPlans(): Promise<Plan[]> {
     const m = /^(p[0-9]{8}-[0-9]{6}-[0-9a-f]{6})\.json$/.exec(f);
     if (!m?.[1]) continue;
     const p = await readPlan(m[1]);
-    if (p) out.push(p);
+    if (p?.op) out.push(p); // plans written before operations (2026-12-01) are ignored
   }
   return out;
 }
 
-/** Distinct non-missing values of a column, trimmed, in first-seen order. */
-export async function distinctValues(table: string, column: string): Promise<string[]> {
-  return withRead(await getStoreDir(), (con) => {
-    const r = con.query(
-      `SELECT v FROM (SELECT trim(${quoteIdent(column)}) AS v, MIN(rowid) AS r FROM ${quoteIdent(table)} WHERE ${quoteIdent(column)} IS NOT NULL GROUP BY 1) ORDER BY r`,
-    );
-    return r
-      .toArray()
-      .map((x: { toJSON(): Record<string, unknown> }) => String(x.toJSON()['v']))
-      .filter((v: string) => v.length > 0 && !isMissing(v));
-  });
-}
-
 export interface BuildPlanInput {
-  bundle: Bundle;
-  recipe: BundleRecipe;
+  op: Operation;
   table: string;
   column: string;
+  /** Distinct non-missing values of the column (table or result column). */
+  values: readonly string[];
   params: Record<string, string>;
-  endpointOverrides: Readonly<Record<string, string>>;
 }
 
-/** Build and store a plan for a single-step SPARQL recipe. */
+/** Build and store a plan. Nothing is sent. */
 export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
-  const { recipe } = input;
-  if (recipe.steps.length !== 1 || recipe.steps[0]?.type !== 'sparql') {
-    throw new PlanError(`レシピ ${recipe.id} はまだ実行できません（試行版で未対応の形式です）。`);
-  }
-  const step = sparqlStep(recipe, 0);
+  const { op } = input;
   for (const k of Object.keys(input.params)) {
-    if (!recipe.params.some((p) => p.name === k)) throw new PlanError(`レシピ ${recipe.id} にパラメータ ${k} はありません。`);
+    if (!op.params.some((p) => p.name === k)) throw new PlanError(`${op.id} にパラメータ ${k} はありません。`);
   }
-  let template: string;
+  let steps: PlanStep[];
   try {
-    template = paramQuery(recipe, step, input.params);
+    steps = planSteps(op, input.params);
   } catch {
     throw new PlanError('パラメータが足りないか、形式が正しくありません（list_recipes で確認してください）。');
   }
   const params: Record<string, string> = {};
-  for (const p of recipe.params) {
+  for (const p of op.params) {
     const v = input.params[p.name] ?? p.default;
     if (v !== undefined) params[p.name] = v;
   }
-  const values = await distinctValues(input.table, input.column);
-  const { ok, rejected } = partitionItems(values, recipe.input.pattern);
-  const endpoint = input.endpointOverrides[step.database] ?? step.endpoint;
-  const size = Math.max(1, step.batch_size);
+  const { ok, rejected } = partitionItems(input.values, op.input.pattern);
+  const first = steps[0];
+  if (!first) throw new PlanError(`${op.id} には手順がありません。`);
   const now = new Date();
   const plan: Plan = {
     id: newPlanId(now),
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
-    step: 'recipe',
-    recipe: { id: recipe.id, version: recipe.version, sha256: recipe.sha256, title_ja: recipe.title_ja },
-    togomcp_ref: input.bundle.togomcp_ref,
+    op: { kind: op.kind, id: op.id, short: op.short, version: op.version, sha256: op.sha256, title_ja: op.title_ja },
+    ...(op.togomcp_ref ? { togomcp_ref: op.togomcp_ref } : {}),
     params,
-    endpoint,
-    query_sha256: step.query_sha256,
-    query_template: template,
-    batch_size: size,
-    cache_key: cacheKey(recipe.id, recipe.version, step.query_sha256, params),
+    steps,
+    ...(op.output.mode === 'expand' ? { output_kind: op.output.kind } : {}),
     source: { table: input.table, column: input.column },
-    counts: { n_distinct: values.length, n_rejected: rejected.length, n_items: ok.length, n_batches: Math.ceil(ok.length / size) },
+    counts: { n_distinct: input.values.length, n_rejected: rejected.length, n_items: ok.length, n_batches: Math.ceil(ok.length / first.batch_size) },
     items_sha256: itemsSha256(ok),
     items: ok,
     rejected,
@@ -202,8 +181,8 @@ export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
     type: 'plan',
     event: 'created',
     plan_id: plan.id,
-    recipe: { id: recipe.id, version: recipe.version, sha256: recipe.sha256 },
-    endpoint,
+    op: { id: op.id, version: op.version, sha256: op.sha256 },
+    endpoints: steps.map((s) => s.endpoint),
     source: plan.source,
     n_items: ok.length,
     n_rejected: rejected.length,

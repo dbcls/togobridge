@@ -6,7 +6,8 @@
 
 import type { Plan, PlanState } from '../plan/plan.js';
 import type { BundleRecipe } from '../recipes/types.js';
-import { KIND_LABEL_JA } from '../table/classify.js';
+import { conversionTargets } from '../ops/registry.js';
+import { KIND_LABEL_JA, type ColumnKind } from '../table/classify.js';
 
 const MAX_NAME = 40;
 
@@ -35,22 +36,33 @@ export const STATE_LABEL_JA: Record<PlanState, string> = {
   discarded: '取り消し済み',
 };
 
-export function recipeLines(recipes: readonly BundleRecipe[]): string {
-  if (recipes.length === 0) return '条件に合うレシピはありません。ほかの問い合わせは TogoMCP を使ってください。';
-  const lines = [`使えるレシピ（${recipes.length}件）`];
-  for (const r of recipes.slice(0, 20)) {
-    lines.push(`- ${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列）`);
-    for (const p of r.params) lines.push(`  パラメータ ${p.name}: ${p.label_ja}${p.default !== undefined ? `（既定 ${p.default}）` : '（必須）'}`);
+export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind): string {
+  const lines: string[] = [];
+  if (recipes.length === 0) lines.push('条件に合うレシピはありません。ほかの問い合わせは TogoMCP を使ってください。');
+  else {
+    lines.push(`使えるレシピ（${recipes.length}件）`);
+    for (const r of recipes.slice(0, 20)) {
+      lines.push(`- recipe:${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列）`);
+      for (const p of r.params) lines.push(`  パラメータ ${p.name}: ${p.label_ja}${p.default !== undefined ? `（既定 ${p.default}）` : '（必須）'}`);
+    }
   }
-  lines.push('次は plan_fetch(table, column, recipe) で送信計画を作ります。');
+  if (kind === undefined) {
+    lines.push('ID の変換: convert:<種類>（遺伝子の ID 同士: uniprot, ensembl_gene, hgnc_id, ncbigene。化合物: chembl, pubchem_cid）、遺伝子記号から HGNC ID: resolve:gene_symbol');
+  } else {
+    const targets = conversionTargets(kind);
+    if (targets.length > 0) lines.push(`ID の変換（TogoID、1対多は行を増やして保持）: ${targets.map((t) => `convert:${t}（${KIND_LABEL_JA[t]}）`).join('、')}`);
+    if (kind === 'gene_symbol') lines.push('遺伝子記号から HGNC ID: resolve:gene_symbol（TogoID、変換できなかった記号だけ HGNC）。そのあと hgnc_id の列から convert:uniprot などで変換できます。');
+  }
+  lines.push('次は plan_fetch(table, column, step) で送信計画を作ります。');
   return lines.join('\n');
 }
 
 function head(p: Plan): string[] {
   const params = Object.entries(p.params).map(([k, v]) => `${k}=${v}`).join('、');
+  const hosts = [...new Set(p.steps.map((s) => host(s.endpoint)))].join('、');
   return [
-    `- 手順: ${p.recipe.title_ja}（レシピ ${p.recipe.id} 版${p.recipe.version}${params ? `、${params}` : ''}）`,
-    `- 送信先: ${host(p.endpoint)}`,
+    `- 手順: ${p.op.title_ja}（${p.op.id} 版${p.op.version}${params ? `、${params}` : ''}）`,
+    `- 送信先: ${hosts}${p.steps.length > 1 ? '（2段目は、1段目で結果のなかった項目だけを送ります）' : ''}`,
     `- 元の列: 表 ${p.source.table} の列 ${short(p.source.column)}`,
   ];
 }
@@ -68,17 +80,24 @@ export function planCreatedText(p: Plan, confirm: boolean): string {
   return lines.join('\n');
 }
 
-export function planStatusText(p: Plan): string {
+export function planStatusText(p: Plan, newColumn?: string): string {
   const c = p.counts;
   const lines = [`送信計画 ${p.id}: ${STATE_LABEL_JA[p.state]}`, ...head(p)];
   lines.push(`- 送る項目 ${c.n_items}件、形式が合わず送らない ${c.n_rejected}件`);
   const r = p.result;
   if (r) {
-    const without = c.n_items - r.n_pending - r.n_with_rows;
+    const amb = r.n_ambiguous ?? 0;
+    const without = c.n_items - r.n_pending - r.n_with_rows - amb;
     lines.push(
-      `- 結果あり ${r.n_with_rows}件（異なる値の ${pct(r.n_with_rows, c.n_distinct)}）、結果なし ${without}件、未取得 ${r.n_pending}件`,
+      `- 結果あり ${r.n_with_rows}件（異なる値の ${pct(r.n_with_rows, c.n_distinct)}）、結果なし ${without}件、${amb > 0 ? `あいまい（候補が複数、推測しません）${amb}件、` : ''}未取得 ${r.n_pending}件`,
       `- 取得した行 ${r.n_rows}行、送信 ${r.n_batches_sent}回（失敗・未実施 ${r.n_batches_failed}回）、以前の結果を再利用 ${r.n_cached}件`,
     );
+    if (p.steps.length > 1 && r.per_step) {
+      lines.push(`- 段ごとの結果あり: ${r.per_step.map((x, i) => `${i + 1}段目 ${x.n_with_rows}/${x.n_items}件`).join('、')}`);
+    }
+    if (newColumn && p.output_kind && (p.state === 'done' || p.state === 'partial')) {
+      lines.push(`- 新しい列 ${short(newColumn)}（${KIND_LABEL_JA[p.output_kind]}）を表 ${p.source.table} に加えました。この列を plan_fetch の column に指定して、続けて取得できます。`);
+    }
     if ((r.n_batches_empty ?? 0) > 0) lines.push(`- 注意: 結果が1行もなかった送信が ${r.n_batches_empty}回あります（問い合わせが合っていない可能性があります）。`);
     if (r.unmatched_rows > 0) lines.push(`- 注意: 項目に対応づけられなかった行が ${r.unmatched_rows}行あり、除きました。`);
   }

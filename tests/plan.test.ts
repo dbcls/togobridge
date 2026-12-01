@@ -103,11 +103,11 @@ async function confirm(): Promise<void> {
 describe('plans', () => {
   it('refuses columns that are not confirmed or of the wrong kind', async () => {
     const c = await connect();
-    let r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' });
+    let r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' });
     expect(r.r.isError).toBe(true);
     expect(r.text).toContain('未確定');
     await confirm();
-    r = await call(c, 'plan_fetch', { table: 'deg', column: 'note', recipe: 'uniprot_go_terms' });
+    r = await call(c, 'plan_fetch', { table: 'deg', column: 'note', step: 'recipe:uniprot_go_terms' });
     expect(r.r.isError).toBe(true);
     assertNoValues(r.text);
   });
@@ -121,7 +121,7 @@ describe('plans', () => {
   it('plans without sending, shows the items only to the view, runs from the view, and logs', async () => {
     hits = 0;
     const c = await connect();
-    const planned = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' });
+    const planned = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' });
     expect(planned.r.isError).toBeFalsy();
     assertNoValues(planned.text);
     expect(planned.text).toContain('送る項目 30件');
@@ -130,7 +130,7 @@ describe('plans', () => {
     const id = String(planned.r.structuredContent?.['plan_id']);
 
     // execute=true is ignored while confirmation is on.
-    const ex = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms', execute: true });
+    const ex = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms', execute: true });
     expect(ex.text).toContain('execute は使えません');
     expect(hits).toBe(0);
 
@@ -177,7 +177,7 @@ describe('plans', () => {
   it('reuses cached results in a new plan and logs them as not sent', async () => {
     hits = 0;
     const c = await connect();
-    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     const run = await call(c, 'run_plan', { plan_id: id });
     expect(run.text).toContain('以前の結果を再利用 30件');
     expect(hits).toBe(0);
@@ -187,7 +187,7 @@ describe('plans', () => {
 
   it('discards a plan without sending', async () => {
     const c = await connect();
-    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     const d = await call(c, 'discard_plan', { plan_id: id });
     assertNoValues(d.text);
     expect((await readPlan(id))?.items).toBeUndefined();
@@ -200,7 +200,7 @@ describe('plans', () => {
     process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'] = `uniprot=http://127.0.0.1:${port}/sparql2`;
     hits = 0;
     const c = await connect();
-    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     const { stdout } = await promisify(execFile)(join('node_modules', '.bin', 'tsx'), ['tests/helpers/run-plan.ts', id], { env: process.env });
     const child = JSON.parse(stdout) as { state: string; pid: number };
     expect(child.state).toBe('done');
@@ -213,7 +213,7 @@ describe('plans', () => {
 
   it('refuses to run when the recipe changed after planning', async () => {
     const c = await connect();
-    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     const b = JSON.parse(readFileSync('recipes/bundle.json', 'utf8'));
     b.recipes[0].sha256 = '0'.repeat(64);
     const alt = join(data, 'bundle.json');
@@ -222,7 +222,7 @@ describe('plans', () => {
     try {
       const r = await call(c, 'run_plan', { plan_id: id });
       expect(r.r.isError).toBe(true);
-      expect(r.text).toContain('レシピが更新');
+      expect(r.text).toContain('更新されました');
     } finally {
       delete process.env['TOGOBRIDGE_RECIPE_BUNDLE'];
     }
@@ -232,7 +232,7 @@ describe('plans', () => {
     process.env['TOGOBRIDGE_CONFIRM_BEFORE_SEND'] = 'false';
     try {
       const c = await connect();
-      const r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms', execute: true });
+      const r = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms', execute: true });
       expect(r.text).toContain('そのまま実行しました');
       assertNoValues(r.text);
       const p = (await readPlan(String(r.r.structuredContent?.['plan_id'])))!;
@@ -245,12 +245,12 @@ describe('plans', () => {
   it('marks a plan failed when the endpoint is no longer allowed, without connecting', async () => {
     hits = 0;
     const c = await connect();
-    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', recipe: 'uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
     process.env['TOGOBRIDGE_ALLOWED_ENDPOINTS'] = 'rdfportal.org';
     try {
       // Point the plan at an endpoint path with nothing cached, so the run has to send.
       const p0 = (await readPlan(id))!;
-      p0.endpoint = p0.endpoint.replace(/\/sparql2?$/, '/sparql3');
+      p0.steps[0]!.endpoint = p0.steps[0]!.endpoint.replace(/\/sparql2?$/, '/sparql3');
       writeFileSync(join(ws, 'plans', `${id}.json`), JSON.stringify(p0));
       const r = await call(c, 'run_plan', { plan_id: id });
       expect(r.text).toContain('失敗');

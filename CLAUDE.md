@@ -120,16 +120,18 @@ togobridge/
 │   │   ├── probe.ts         column role inference            (ported, improved)
 │   │   └── manifest.ts      column manifest YAML             (ported)
 │   ├── recipes/
-│   │   ├── schema.ts        recipe types + validation (zod)
-│   │   └── loader.ts        fetch index, verify, cache, bundled fallback
+│   │   ├── types.ts, build.ts, bind.ts   recipe format, build, binder
+│   │   └── loader.ts        reads recipes/bundle.json
+│   ├── ops/                 operations: recipes, conversions, resolutions
 │   ├── plan/
 │   │   ├── plan.ts          build/store fetch plans
 │   │   └── sendlog.ts       append-only send log
 │   ├── fetch/
 │   │   ├── http.ts          POST, retry, timeout, concurrency, cache
 │   │   ├── sparql.ts        run a recipe over batched IDs
+│   │   ├── batch.ts         batching, cache, deadline for any step
 │   │   ├── togoid.ts        ID conversion via TogoID API
-│   │   └── resolve/         name → ID (chembl.ts, hgnc.ts)
+│   │   └── hgnc.ts          gene symbols TogoID missed (HGNC REST)
 │   ├── join/
 │   │   ├── aggregate.ts     per-key aggregation             (from record_enrichment)
 │   │   └── join.ts          result table: plans' aggregates LEFT JOINed
@@ -222,6 +224,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   `src/audit/summarize.ts` (counts, rates, robust stats, low support,
   empty batches, 10-fold check); `src/export/export.ts` (xlsx with 結果,
   未解決, 送信記録, 処理の来歴; csv). `db/duck.ts` and the ported audit code
-  removed. Tests in `tests/join.test.ts`. The 1:N join for ID conversion
-  comes with TogoID (§5.4).
+  removed. Tests in `tests/join.test.ts`.
+- [x] Operations (specs §5.5): `src/ops/` (recipes, TogoID conversions,
+  gene-symbol resolution with HGNC REST fallback), multi-step plans,
+  `src/fetch/{batch,togoid,hgnc}.ts`, expand (1:N) join and chaining on
+  derived columns. Tests in `tests/convert.test.ts`; live check in
+  `tests/fetch.live.test.ts`.
+- [ ] Compound name → ChEMBL ID (`bif_or`), then the remaining recipes.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
