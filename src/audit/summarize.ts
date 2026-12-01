@@ -110,7 +110,7 @@ export function measurementSummary(con: Connection, table: string, column: strin
   return s;
 }
 
-function planSummary(con: Connection, jp: JoinedPlan, k: number, lowSupport: number): PlanSummary {
+function planSummary(con: Connection, jp: JoinedPlan, lowSupport: number): PlanSummary {
   const st = quoteIdent(jp.status_column);
   const rows: Record<string, number> = {};
   for (const r of con.query(`SELECT ${st} AS s, COUNT(*) AS n FROM ${RESULT_TABLE} GROUP BY 1`).toArray()) {
@@ -118,20 +118,20 @@ function planSummary(con: Connection, jp: JoinedPlan, k: number, lowSupport: num
     rows[o.s] = Number(o.n);
   }
   const values: Record<string, number> = {};
-  for (const r of con.query(`SELECT status AS s, COUNT(*) AS n FROM _agg_${k} GROUP BY 1`).toArray()) {
+  for (const r of con.query(`SELECT status AS s, COUNT(DISTINCT k) AS n FROM _agg_${jp.k} GROUP BY 1`).toArray()) {
     const o = r.toJSON() as { s: string; n: unknown };
     values[o.s] = Number(o.n);
   }
   const withValue = Object.entries(rows).filter(([s]) => s !== ITEM_STATUS.empty).reduce((a, [, n]) => a + n, 0);
   const nValues = Object.entries(values).filter(([s]) => s !== ITEM_STATUS.empty).reduce((a, [, n]) => a + n, 0);
   let low: number | null = null;
-  if (jp.recipe.output.aggregate === 'numeric_summary') {
+  if (jp.op.output.mode === 'aggregate' && jp.op.output.aggregate === 'numeric_summary') {
     const nCol = jp.columns.findIndex((c) => c.agg === 'n');
-    low = Number(one(con, `SELECT COUNT(*) AS n FROM _agg_${k} WHERE status = '${ITEM_STATUS.found}' AND c${nCol} < ${lowSupport}`)['n'] ?? 0);
+    low = Number(one(con, `SELECT COUNT(DISTINCT k) AS n FROM _agg_${jp.k} WHERE status = '${ITEM_STATUS.found}' AND c${nCol} < ${lowSupport}`)['n'] ?? 0);
   }
   return {
     plan_id: jp.plan.id,
-    recipe_id: jp.recipe.id,
+    recipe_id: jp.op.id,
     column: jp.plan.source.column,
     state: jp.plan.state,
     rows,
@@ -147,9 +147,9 @@ function planSummary(con: Connection, jp: JoinedPlan, k: number, lowSupport: num
 
 function foldCheck(con: Connection, info: ResultInfo, column: string, recipeId: string): FoldCheck {
   if (!info.base_columns.includes(column)) throw new SummarizeError(`列 ${column} は表にありません。`);
-  const jp = [...info.joined].reverse().find((j) => j.recipe.id === recipeId);
+  const jp = [...info.joined].reverse().find((j) => j.op.id === recipeId);
   if (!jp) throw new SummarizeError(`表に結合済みのレシピ ${recipeId} の結果がありません。`);
-  if (jp.recipe.output.aggregate !== 'numeric_summary') throw new SummarizeError(`レシピ ${recipeId} は数値の要約ではないため比べられません。`);
+  if (!(jp.op.output.mode === 'aggregate' && jp.op.output.aggregate === 'numeric_summary')) throw new SummarizeError(`レシピ ${recipeId} は数値の要約ではないため比べられません。`);
   const med = jp.columns.find((c) => c.agg.endsWith('_median'));
   if (!med) throw new SummarizeError(`レシピ ${recipeId} に中央値の列がありません。`);
   const u = numExpr(column);
@@ -185,7 +185,7 @@ export function summarizeResult(con: Connection, info: ResultInfo, manifest: Man
     table: info.table,
     n_rows: info.n_rows,
     measurements: measurementCols.map((c) => measurementSummary(con, info.table, c, isMissing)),
-    plans: info.joined.map((jp, k) => planSummary(con, jp, k, opts.lowSupport ?? DEFAULT_LOW_SUPPORT)),
+    plans: info.joined.map((jp) => planSummary(con, jp, opts.lowSupport ?? DEFAULT_LOW_SUPPORT)),
     skipped: info.skipped,
   };
   if (opts.compare) report.fold = foldCheck(con, info, opts.compare.column, opts.compare.recipe);
@@ -226,7 +226,7 @@ export function formatSummary(r: SummaryReport, lowSupport = DEFAULT_LOW_SUPPORT
     const v = (s: string) => p.values[s] ?? 0;
     const w = (s: string) => p.rows[s] ?? 0;
     const L = [
-      `取得結果 ${p.recipe_id}（列 ${short(p.column)}、計画 ${p.plan_id}）: 結果あり ${w(ITEM_STATUS.found)}行（値のある行の ${pct(w(ITEM_STATUS.found), p.n_rows_with_value)}）、なし ${w(ITEM_STATUS.none)}、未取得 ${w(ITEM_STATUS.pending)}、形式不一致 ${w(ITEM_STATUS.rejected)}、空欄 ${w(ITEM_STATUS.empty)}；異なる値 ${p.n_values}件中 結果あり ${v(ITEM_STATUS.found)}件`,
+      `取得結果 ${p.recipe_id}（列 ${short(p.column)}、計画 ${p.plan_id}）: 結果あり ${w(ITEM_STATUS.found)}行（値のある行の ${pct(w(ITEM_STATUS.found), p.n_rows_with_value)}）、なし ${w(ITEM_STATUS.none)}、${w(ITEM_STATUS.ambiguous) > 0 ? `あいまい ${w(ITEM_STATUS.ambiguous)}、` : ''}未取得 ${w(ITEM_STATUS.pending)}、形式不一致 ${w(ITEM_STATUS.rejected)}、空欄 ${w(ITEM_STATUS.empty)}；異なる値 ${p.n_values}件中 結果あり ${v(ITEM_STATUS.found)}件`,
     ];
     if (p.n_low_support !== null && p.n_low_support > 0) L.push(`- 注意: 文献の測定が${lowSupport}件未満の値 ${p.n_low_support}件（比較の信頼性が低い）`);
     if (p.n_batches_empty > 0) L.push(`- 注意: 結果が1行もなかった送信 ${p.n_batches_empty}回（問い合わせが合っていない可能性）`);

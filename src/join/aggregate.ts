@@ -44,7 +44,10 @@ export function applyTransform(t: Transform, v: string): string {
 }
 
 /** Columns that aggregation adds for a recipe (count first). */
-export function aggColumns(recipe: BundleRecipe): AggColumn[] {
+/** Only the recipe's output section is used (operations pass theirs). */
+export type HasOutput = Pick<BundleRecipe, 'output'>;
+
+export function aggColumns(recipe: HasOutput): AggColumn[] {
   const cols = recipe.output.columns;
   const agg: Aggregate = recipe.output.aggregate;
   if (agg === 'numeric_summary') {
@@ -78,7 +81,7 @@ function distinctSorted(values: Iterable<string>): string[] {
 }
 
 /** One record (column name → value) for an item's result rows. */
-export function aggregateRows(recipe: BundleRecipe, rows: readonly Row[]): Record<string, AggValue> {
+export function aggregateRows(recipe: HasOutput, rows: readonly Row[]): Record<string, AggValue> {
   const cols = recipe.output.columns;
   const cell = (r: Row, i: number) => {
     const c = cols[i]!;

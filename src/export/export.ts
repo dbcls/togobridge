@@ -101,17 +101,20 @@ async function collect(table: string, manifest: Manifest | null, plans: Plan[]):
       });
     });
     const unresolved: Cell[][] = [];
-    info.joined.forEach((jp, k) => {
+    for (const jp of info.joined) {
       const col = quoteIdent(jp.plan.source.column);
+      const ci = jp.columns.findIndex((c) => c.agg === 'candidates');
+      const cand = ci >= 0 ? `any_value(a.c${ci})` : 'NULL';
       const r = con.query(
-        `SELECT a.k AS v, a.status AS s, COUNT(*) AS n FROM _agg_${k} a JOIN ${quoteIdent(table)} t ON trim(t.${col}) = a.k
+        `SELECT a.k AS v, a.status AS s, ${cand} AS cand, COUNT(*) AS n
+         FROM _agg_${jp.k} a JOIN ${RESULT_TABLE} r ON trim(CAST(r.${col} AS VARCHAR)) = a.k
          WHERE a.status <> '${ITEM_STATUS.found}' GROUP BY 1, 2 ORDER BY 2, 1`,
       );
       for (const x of r.toArray()) {
-        const o = x.toJSON() as { v: string; s: string; n: unknown };
-        unresolved.push([jp.recipe.id, jp.plan.source.column, o.v, o.s, Number(o.n), jp.plan.id]);
+        const o = x.toJSON() as { v: string; s: string; cand: string | null; n: unknown };
+        unresolved.push([jp.op.id, jp.plan.source.column, o.v, o.s, Number(o.n), o.cand ?? null, jp.plan.id]);
       }
-    });
+    }
     return { info, columns, rows, unresolved };
   });
 }
@@ -122,15 +125,15 @@ function sendLogRows(log: readonly LoggedRecord[], planIds: ReadonlySet<string>)
     if (r.type === 'model_text' || !planIds.has(r.plan_id)) continue;
     switch (r.type) {
       case 'plan':
-        out.push([r.at, r.event === 'created' ? '計画作成' : '取り消し', r.plan_id, r.endpoint, `${r.recipe.id} 版${r.recipe.version}`, null, null, '送信なし', r.n_items, null, null, null]);
+        out.push([r.at, r.event === 'created' ? '計画作成' : '取り消し', r.plan_id, r.endpoints.join('; '), `${r.op.id} 版${r.op.version}`, null, null, '送信なし', r.n_items, null, null, null]);
         break;
       case 'run':
-        out.push([r.at, r.event === 'start' ? '実行開始' : `実行終了（${r.state ?? ''}）`, r.plan_id, r.endpoint, `${r.recipe.id} 版${r.recipe.version}`, null, null, null, null, null, null, null]);
+        out.push([r.at, r.event === 'start' ? '実行開始' : `実行終了（${r.state ?? ''}）`, r.plan_id, (r.steps ?? []).map((s) => s.endpoint).join('; ') || null, `${r.op.id} 版${r.op.version}`, null, null, null, null, null, null, null]);
         break;
       case 'batch': {
         const sent = r.sent ? '送信' : '送信なし';
         chunkItems(r.items).forEach((items, i) => {
-          out.push([r.at, '分割送信', r.plan_id, r.endpoint, `${r.recipe.id} 版${r.recipe.version}`, r.batch_index + 1, r.status, sent, i === 0 ? r.n_items : null, items, i === 0 ? (r.http_status ?? null) : null, i === 0 ? r.n_rows : null]);
+          out.push([r.at, '分割送信', r.plan_id, r.endpoint, `${r.op.id} 版${r.op.version}`, `${r.step_index + 1}-${r.batch_index + 1}`, r.status, sent, i === 0 ? r.n_items : null, items, i === 0 ? (r.http_status ?? null) : null, i === 0 ? r.n_rows : null]);
         });
         break;
       }
@@ -158,11 +161,11 @@ function provenanceRows(table: string, manifest: Manifest | null, info: ResultIn
     for (const c of manifest.columns) out.push([c.name, ROLE_LABEL_JA[c.role], c.kind ? KIND_LABEL_JA[c.kind] : null, c.excluded ? 'はい' : null]);
   }
   const joined = new Set(info.joined.map((j) => j.plan.id));
-  out.push([], ['計画', 'レシピ', '版', 'レシピ sha256', 'TogoMCP', 'query sha256', '送信先', 'パラメータ', '列', '状態', '結合', '作成', '承認', '終了', '項目', '形式不一致', '再利用', '取得', '未取得', '結果あり']);
+  out.push([], ['計画', '手順', '版', '手順 sha256', 'TogoMCP', 'query sha256', '送信先', 'パラメータ', '列', '状態', '結合', '作成', '承認', '終了', '項目', '形式不一致', '再利用', '取得', '未取得', '結果あり']);
   for (const p of plans) {
     const r = p.result;
     out.push([
-      p.id, p.recipe.id, p.recipe.version, p.recipe.sha256, p.togomcp_ref, p.query_sha256, p.endpoint,
+      p.id, p.op.id, p.op.version, p.op.sha256, p.togomcp_ref ?? null, p.steps.map((s) => s.query_sha256).join('; '), p.steps.map((s) => s.endpoint).join('; '),
       Object.entries(p.params).map(([k, v]) => `${k}=${v}`).join('; ') || null,
       p.source.column, p.state, joined.has(p.id) ? 'はい' : null, p.created_at, p.approved_at ?? null, r?.finished_at ?? null,
       p.counts.n_items, p.counts.n_rejected, r?.n_cached ?? null, r?.n_fetched ?? null, r?.n_pending ?? null, r?.n_with_rows ?? null,
@@ -214,8 +217,8 @@ export async function exportTable(table: string, format: ExportFormat): Promise<
   const wb = new ExcelJS.Workbook();
   wb.creator = `TogoBridge ${VERSION}`;
   addSheet(wb, '結果', c.columns, c.rows);
-  addSheet(wb, '未解決', ['手順', '列', '値', '状態', '行数', '計画'], c.unresolved);
-  addSheet(wb, '送信記録', ['時刻', '種類', '計画', '送信先', 'レシピ', '分割', '結果', '送信', '項目数', '項目', 'HTTP', '取得行数'], sent);
+  addSheet(wb, '未解決', ['手順', '列', '値', '状態', '行数', '候補（あいまいな場合）', '計画'], c.unresolved);
+  addSheet(wb, '送信記録', ['時刻', '種類', '計画', '送信先', '手順', '段-分割', '結果', '送信', '項目数', '項目', 'HTTP', '取得行数'], sent);
   addSheet(wb, '処理の来歴', null, prov);
   await wb.xlsx.writeFile(tmp);
   await rename(tmp, path);

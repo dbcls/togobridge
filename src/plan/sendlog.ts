@@ -13,13 +13,15 @@ import { join } from 'node:path';
 
 import { getSendLogDir } from '../workspace.js';
 
+type OpRef = { id: string; version: number; sha256: string };
+
 export type SendLogRecord =
   | {
       type: 'plan';
       event: 'created' | 'discarded';
       plan_id: string;
-      recipe: { id: string; version: number; sha256: string };
-      endpoint: string;
+      op: OpRef;
+      endpoints: string[];
       source: { table: string; column: string };
       n_items: number;
       n_rejected: number;
@@ -28,21 +30,20 @@ export type SendLogRecord =
       type: 'run';
       event: 'start' | 'end';
       plan_id: string;
-      endpoint: string;
-      recipe: { id: string; version: number; sha256: string };
-      togomcp_ref: string;
-      query_sha256: string;
-      /** The query sent, with parameters bound and the items' VALUES block still at the example's anchor. */
-      query_template?: string;
+      op: OpRef;
+      togomcp_ref?: string;
+      /** Per step: destination and form (query with parameters bound, or route). */
+      steps?: Array<{ endpoint: string; query_sha256: string; query_template?: string; route?: [string, string] }>;
       state?: string;
-      counts?: Record<string, number | string>;
+      counts?: Record<string, unknown>;
     }
   | {
       type: 'batch';
       plan_id: string;
+      op: OpRef;
+      togomcp_ref?: string;
+      step_index: number;
       endpoint: string;
-      recipe: { id: string; version: number; sha256: string };
-      togomcp_ref: string;
       query_sha256: string;
       batch_index: number;
       status: 'ok' | 'failed' | 'skipped';
@@ -55,7 +56,7 @@ export type SendLogRecord =
       n_rows: number;
       error_kind?: string;
     }
-  | { type: 'cache_hit'; plan_id: string; endpoint: string; sent: false; n_items: number; items: string[] }
+  | { type: 'cache_hit'; plan_id: string; step_index: number; endpoint: string; sent: false; n_items: number; items: string[] }
   | { type: 'model_text'; tool: string; text: string };
 
 export type LoggedRecord = SendLogRecord & { at: string };

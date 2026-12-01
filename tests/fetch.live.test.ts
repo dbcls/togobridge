@@ -23,3 +23,22 @@ describe.skipIf(!live)('fetch layer (live)', () => {
     expect(res.unmatched_rows).toBe(0);
   });
 });
+
+describe.skipIf(!live)('TogoID and HGNC (live)', () => {
+  it('resolves gene symbols: TogoID for approved, HGNC for previous and alias symbols', { timeout: 120_000 }, async () => {
+    const { resolveGeneSymbolOp, convertOp } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const op = resolveGeneSymbolOp();
+    const res = await runOperation({ op, steps: planSteps(op, {}), items: ['EGFR', 'ERBB', 'p53'], storeRoot: root, client });
+    expect(res.state).toBe('done');
+    expect(res.results.get('EGFR')?.[0]?.['id']).toBe('HGNC:3236');
+    expect(res.results.get('ERBB')?.[0]).toMatchObject({ id: 'HGNC:3236', symbol: 'EGFR' });
+    expect(res.results.get('p53')?.[0]).toMatchObject({ id: 'HGNC:11998', symbol: 'TP53' });
+
+    const conv = convertOp('hgnc_id', 'uniprot')!;
+    const r2 = await runOperation({ op: conv, steps: planSteps(conv, {}), items: ['HGNC:3236'], storeRoot: root, client });
+    expect(r2.results.get('HGNC:3236')?.map((x) => x['id'])).toContain('P00533');
+  });
+});

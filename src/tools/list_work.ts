@@ -55,7 +55,7 @@ export function formatPlans(plans: readonly Plan[]): string {
   if (live.length === 0) return '';
   const shown = live
     .slice(-MAX_PLANS_LISTED)
-    .map((p) => `- ${p.id}: ${p.recipe.id}（表 ${p.source.table}）${STATE_LABEL_JA[p.state]}、項目 ${p.counts.n_items}件`);
+    .map((p) => `- ${p.id}: ${p.op.id}（表 ${p.source.table}）${STATE_LABEL_JA[p.state]}、項目 ${p.counts.n_items}件`);
   const more = live.length > MAX_PLANS_LISTED ? `\n（ほか${live.length - MAX_PLANS_LISTED}件）` : '';
   return `送信計画（${live.length}件、新しいもの${Math.min(live.length, MAX_PLANS_LISTED)}件を表示）\n${shown.join('\n')}${more}`;
 }

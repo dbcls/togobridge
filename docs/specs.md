@@ -81,8 +81,8 @@ tool to call (prototype lesson). App-only tools are hidden from the model.
 | `open_table` | model | ingest + probe; opens column view | table name, rows, per-column role + evidence |
 | `get_columns` | app | manifest with sample values, for the column view | (view only) |
 | `set_column_roles` | app | confirm/edit roles; the view passes the result to the model context | names and roles |
-| `list_recipes` | model | available steps for a column's ID type | recipe ids, titles, parameters |
-| `plan_fetch` | model | build a plan; opens send view | plan id, destination, n items |
+| `list_recipes` | model | recipes, conversions and resolutions for a column's ID type | step ids (`recipe:…`, `convert:…`, `resolve:…`), titles, parameters |
+| `plan_fetch` | model | build a plan for a `step` on a column (also one added by a conversion); opens send view | plan id, destination, n items |
 | `get_plan` | app | the plan with its item list and query, for the send view | (view only) |
 | `run_plan` | app; separate model tool in fallback | execute a confirmed plan | n ok / failed / pending |
 | `discard_plan` | app | the user's 送信しない; deletes the item list | plan id |
@@ -329,6 +329,42 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
     common in Japan above a threshold to decide).
 - **ID → ID**: TogoID API, batched, 1:N preserved.
 
+### 5.5 Operations (implemented 2026-12-01)
+
+A plan runs an *operation* (`src/ops/`): a recipe from the bundle, an ID
+conversion or a name resolution. They share planning, batching, the
+cache, the send log, the join and the export. `plan_fetch(table, column,
+step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>` or
+`resolve:gene_symbol`.
+
+- **Conversions** (`convert:<kind>`, TogoID `POST /convert`, `report=pair`,
+  500 IDs per batch): among gene IDs (uniprot, ensembl_gene, hgnc_id,
+  ncbigene: every pair converts directly, checked 2026-12-01) and between
+  chembl and pubchem_cid. The result is an *expand* join: one row per
+  distinct target, so 1:N is kept and the row count can grow; a row
+  without a target keeps empty new columns. The new column (e.g.
+  `uniprot`) is an identifier of the target kind and can be the `column`
+  of a later plan; it may be sent only if the column it came from may be.
+- TogoID quirks handled in `src/fetch/togoid.ts`: sources come back in
+  TogoID's normal form (`HGNC:3236` for `3236`, upper-case symbols,
+  Ensembl without version, `CID2244` for `2244`); ChEMBL → PubChem targets
+  come back as `/2244` (leading slash removed; worth reporting to TogoID).
+  A target that does not match the target pattern is counted as
+  unmatched and dropped.
+- **Gene symbols** (`resolve:gene_symbol`): step 1 TogoID
+  `hgnc_symbol → hgnc`; step 2 HGNC REST for the symbols step 1 did not
+  convert (previous symbol, then alias; one symbol per batch; 10 per
+  second). HGNC records carry the HGNC ID, so the "TogoID again" round of
+  §5.4 is not needed: the output is the HGNC ID (plus the approved symbol
+  and how it matched), and `convert:uniprot` etc. on the new `hgnc_id`
+  column does the rest. TogoID matches symbols case-insensitively; such
+  matches are marked 「大文字小文字の違いを補正」 in the match column
+  (a mouse symbol such as `Egfr` would otherwise turn into human EGFR
+  silently). Several HGNC records for an alias give status あいまい with
+  the candidates listed in the export, never a guess.
+- Compound name → ChEMBL ID (`chembl/molecule_name_resolve`, needs the
+  `bif_or` transform) is the next step.
+
 ## 6. Sending data: plans, confirmation and the send log
 
 ### 6.1 Plan
@@ -343,27 +379,33 @@ Implemented in `src/plan/plan.ts` (2026-12-01). States in use: `planned`
 → `running` → `done` / `partial` / `failed`, or `planned` → `discarded`
 (approval is the view's `run_plan` call and is recorded as `approved_at`).
 A plan is one JSON file `${WORKSPACE}/plans/<id>.json`, written by temp
-file + rename. It records the recipe id, version and sha256, the TogoMCP
-ref, the parameters, the endpoint, `query_sha256` and the query with
-parameters bound, the batch size, the cache key of its results, the
-source table and column, counts (distinct values, items to send, values
-rejected by the recipe's input pattern, batches) and `items_sha256`.
+file + rename. It records the operation (§5.5: kind, id, version,
+sha256), the TogoMCP ref (recipes), the parameters, and per step the
+endpoint, the form (`query_sha256` and the query with parameters bound,
+or the TogoID route), the batch size and the cache key of its results;
+then the source table and column, counts (distinct values, items to send,
+values rejected by the input pattern, batches of the first step) and
+`items_sha256`.
 
 - The item list (and the rejected values) is in the file only while the
   plan is `planned`; running or discarding removes it (§6.6). A retry of a
   `partial` / `failed` plan derives the items again from the table (tables
   are immutable once ingested) and refuses if `items_sha256` differs.
-- `run_plan` sends to the endpoint recorded in the plan, not one
-  recomputed from current settings, and refuses if the recipe's sha256 in
-  the bundle changed since planning. The destination must still be in
+- `run_plan` sends to the endpoints recorded in the plan, not ones
+  recomputed from current settings, and refuses if the operation's sha256
+  changed since planning. The destination must still be in
   `allowed_endpoints` at run time.
 - A per-plan run lock (`<id>.json.lock`, exclusive create, stale after
   20 min) keeps two processes or two clicks from running one plan twice;
   discarding takes the same lock.
-- Results stay in `_fetch_cache` (§8); the plan's `cache_key` and
+- Results stay in `_fetch_cache` (§8); each step's `cache_key` and
   `endpoint` locate them for the join (§9).
-- Only single-step SPARQL recipes can be planned so far; REST steps and
-  name resolution come with §5.4.
+- A step after the first is a fallback: it gets only the items for which
+  earlier steps returned no rows (gene symbols: TogoID, then HGNC REST).
+  The view lists every item and says that the second step sends only the
+  ones the first did not convert.
+- Recipes with a REST step (`togovar_jp_frequency_clinical`) cannot be
+  planned yet.
 
 ### 6.2 Confirmation with MCP Apps (decided 2026-11-27)
 
@@ -468,7 +510,7 @@ keep item lists on disk only until they are executed or discarded.
 | `confirm_before_send` | boolean | true | require confirmation for every plan |
 | `allowed_endpoints` | string | RDF Portal, TogoVar (SPARQL and API), TogoID, HGNC REST | comma-separated destinations a plan may use |
 | `excluded_columns` | string | empty | comma-separated column names never sent |
-| `endpoint_overrides` | string | empty | `database=url` pairs (TogoPackage etc., 仕様書2.2（７）) |
+| `endpoint_overrides` | string | empty | `database=url` pairs (TogoPackage etc., 仕様書2.2（７）); keys `togoid` and `hgnc` replace the TogoID convert URL and the HGNC REST `fetch` base |
 
 `user_config` types are `string`, `number`, `boolean`, `directory` and
 `file`; `multiple` applies only to `directory` and `file`, so list-valued
@@ -541,7 +583,10 @@ Implemented (2026-12-01):
   skipped and reported. Each plan adds `<recipe>_n`, the recipe's output
   columns and `<recipe>_status`: あり (results), なし (sent, no rows),
   未取得 (pending), 形式不一致 (rejected by the input pattern, never sent),
-  空欄 (missing). Clashing names get a numeric suffix.
+  空欄 (missing); conversions add あいまい (several candidates, none
+  chosen). Clashing names get a numeric suffix. Plans are applied in
+  creation order, so a plan on a column that a conversion added joins
+  after that conversion; conversions expand rows (1:N), recipes do not.
 - Aggregation (`src/join/aggregate.ts`), in TypeScript: `list` keeps
   output columns aligned (distinct tuples, sorted; values joined with
   `; `); `numeric_summary` gives n, median, q25, q75 (as `quantile_cont`)
@@ -564,8 +609,8 @@ Implemented (2026-12-01):
   version / sha256, TogoMCP ref, query sha256, endpoint, parameters,
   state and counts); csv is 結果 only, UTF-8 with BOM. The model gets the
   path and sheet sizes.
-- The 1:N-preserving join (prototype `record_conversion`) comes with ID
-  conversion (§5.4), its only user.
+- The 1:N-preserving join (prototype `record_conversion`) is the expand
+  mode of §5.5.
 
 ## 10. Port map from TogoBench v0.1.0
 
