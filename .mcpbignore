@@ -31,3 +31,6 @@
 # Tests / coverage
 coverage/
 /vitest.config.ts
+
+# Internal notes
+/internal_docs/
