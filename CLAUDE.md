@@ -211,4 +211,8 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
 - [x] `open_table` (CSV/TSV incl. Shift_JIS, XLSX via exceljs; deterministic roles in `table/classify.ts`), column view `ui/columns.html` with app-only `get_columns` / `set_column_roles`, `list_work` on `db/store.ts`. Leak tests in `tests/open_table.test.ts`.
 - [x] Recipes in this repository (`docs/recipe_spec.md`): build from a pinned TogoMCP tag (`recipes/TOGOMCP_REF`), batch transforms, binder, weekly drift workflow; first recipe `uniprot_go_terms`.
+- [x] Fetch layer `src/fetch/{http,cache,sparql}.ts` (specs §8): allow-list,
+  per-host concurrency, backoff, per-item cache in the store, partial
+  steps. Fake-server tests in `tests/fetch.test.ts`; live check in
+  `tests/fetch.live.test.ts`. Not yet wired to plans (next: specs §6).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

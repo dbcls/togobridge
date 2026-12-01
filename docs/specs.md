@@ -453,6 +453,33 @@ used in the MCP Apps spike.
 - On timeout: keep completed batches, mark the plan `partial`, list
   pending items in the view and the export.
 
+Implemented in `src/fetch/` (2026-12-01):
+
+- `http.ts` (`HttpClient`): the only HTTP client. A destination must be in
+  `allowed_endpoints` (exact host or a subdomain) and use HTTPS; plain
+  HTTP is accepted only for loopback hosts. URLs with credentials are
+  refused, and redirects are not followed (a redirect could leave the
+  allowed hosts). Per-host concurrency (default 2) and an optional
+  minimum interval between request starts (HGNC REST: 100 ms). Retries on
+  429, 500, 502, 503, 504 and network errors (default 4 retries,
+  exponential backoff with jitter, `Retry-After` honoured up to 30 s);
+  other 4xx and timeouts are not retried.
+- `cache.ts`: table `fetch_cache` in the store, one row per (cache key,
+  endpoint, item) with the item's result rows as JSON. The cache key is
+  recipe id + version + `query_sha256` + parameter values, so a rebuilt
+  query never reuses old rows. Items with no rows are cached too.
+- `sparql.ts` (`runSparqlStep`): distinct items → `partitionItems()`
+  (rejected items are never sent) → cache lookup (`withRead`) → batches of
+  `batch_size` with bounded concurrency → one `withWrite` for the new
+  cache rows after all network work. Each batch is reported to `onBatch`
+  as it finishes (the plan executor writes the send log from it). A
+  wall-clock `deadlineMs` caps the step: batches not started by then are
+  `skipped`, and the remaining time caps each batch's timeout. The step
+  is `done` (nothing pending), `partial` (some resolved, some pending) or
+  `failed` (nothing resolved). Rows are mapped back to items with the
+  recipe's `key_regex`; rows that match no item of their batch are
+  counted and dropped.
+
 ## 9. Join and audit
 
 - Port per-key aggregation (`numeric_summary`: n, median, q25, q75;
