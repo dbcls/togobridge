@@ -214,5 +214,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] Fetch layer `src/fetch/{http,cache,sparql}.ts` (specs §8): allow-list,
   per-host concurrency, backoff, per-item cache in the store, partial
   steps. Fake-server tests in `tests/fetch.test.ts`; live check in
-  `tests/fetch.live.test.ts`. Not yet wired to plans (next: specs §6).
+  `tests/fetch.live.test.ts`.
+- [x] Plans and the send view (specs §6): `src/plan/{plan,run,sendlog}.ts`,
+  tools `list_recipes`, `plan_fetch`, `get_plan_status` (model) and
+  `get_plan`, `run_plan`, `discard_plan` (app only), view `ui/confirm.html`,
+  recipe loader `src/recipes/loader.ts`, plans in `list_work`. Tests in
+  `tests/plan.test.ts` (leaks, cache reuse, two processes). Not yet checked
+  by eye in Claude Desktop.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

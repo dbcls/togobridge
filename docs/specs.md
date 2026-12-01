@@ -83,7 +83,9 @@ tool to call (prototype lesson). App-only tools are hidden from the model.
 | `set_column_roles` | app | confirm/edit roles; the view passes the result to the model context | names and roles |
 | `list_recipes` | model | available steps for a column's ID type | recipe ids, titles, parameters |
 | `plan_fetch` | model | build a plan; opens send view | plan id, destination, n items |
+| `get_plan` | app | the plan with its item list and query, for the send view | (view only) |
 | `run_plan` | app; separate model tool in fallback | execute a confirmed plan | n ok / failed / pending |
+| `discard_plan` | app | the user's 送信しない; deletes the item list | plan id |
 | `get_plan_status` | model | state of a plan | counts, rates, warnings |
 | `summarize` | model | audit values | counts, rates, stats, n outliers |
 | `export` | model | write xlsx/csv | file path, sheet list |
@@ -337,6 +339,32 @@ column, distinct items (stored locally), batch layout, rendered query
 template, state (`planned` → `approved` → `running` → `done` /
 `partial` / `failed`). Plans persist in the snapshot.
 
+Implemented in `src/plan/plan.ts` (2026-12-01). States in use: `planned`
+→ `running` → `done` / `partial` / `failed`, or `planned` → `discarded`
+(approval is the view's `run_plan` call and is recorded as `approved_at`).
+A plan is one JSON file `${WORKSPACE}/plans/<id>.json`, written by temp
+file + rename. It records the recipe id, version and sha256, the TogoMCP
+ref, the parameters, the endpoint, `query_sha256` and the query with
+parameters bound, the batch size, the cache key of its results, the
+source table and column, counts (distinct values, items to send, values
+rejected by the recipe's input pattern, batches) and `items_sha256`.
+
+- The item list (and the rejected values) is in the file only while the
+  plan is `planned`; running or discarding removes it (§6.6). A retry of a
+  `partial` / `failed` plan derives the items again from the table (tables
+  are immutable once ingested) and refuses if `items_sha256` differs.
+- `run_plan` sends to the endpoint recorded in the plan, not one
+  recomputed from current settings, and refuses if the recipe's sha256 in
+  the bundle changed since planning. The destination must still be in
+  `allowed_endpoints` at run time.
+- A per-plan run lock (`<id>.json.lock`, exclusive create, stale after
+  20 min) keeps two processes or two clicks from running one plan twice;
+  discarding takes the same lock.
+- Results stay in `_fetch_cache` (§8); the plan's `cache_key` and
+  `endpoint` locate them for the join (§9).
+- Only single-step SPARQL recipes can be planned so far; REST steps and
+  name resolution come with §5.4.
+
 ### 6.2 Confirmation with MCP Apps (decided 2026-11-27)
 
 The spike (`docs/spike-mcp-apps.md`, macOS) passed: an MCPB server's view
@@ -380,6 +408,16 @@ timestamp, plan id, destination, query (template + batch index), number
 and list of items, recipe id/version, MIE version, HTTP status, row
 counts. The text of every model-visible tool result is logged too
 (仕様書2.2（８）「LLMに返した要約の内容も記録すること」).
+
+Implemented in `src/plan/sendlog.ts`: `${WORKSPACE}/sendlog/sendlog.jsonl`,
+one record per `appendFile` call. Record types: `plan` (created,
+discarded), `run` (start with the query template; end with state and
+counts), `batch` (items, HTTP status, attempts, rows; `sent: false` when
+skipped or refused before connecting), `cache_hit` (items answered from
+the cache, `sent: false`) and `model_text`. Model-visible tools return
+through `respond()` (`src/tools/result.ts`), which logs the text; the
+text that `run_plan` / `discard_plan` return is logged the same way,
+because the view passes it to the model context.
 
 ### 6.5 Several server processes (new, from the spike)
 
@@ -464,7 +502,7 @@ Implemented in `src/fetch/` (2026-12-01):
   429, 500, 502, 503, 504 and network errors (default 4 retries,
   exponential backoff with jitter, `Retry-After` honoured up to 30 s);
   other 4xx and timeouts are not retried.
-- `cache.ts`: table `fetch_cache` in the store, one row per (cache key,
+- `cache.ts`: table `_fetch_cache` in the store (internal tables start with `_`, which ingested table names never do), one row per (cache key,
   endpoint, item) with the item's result rows as JSON. The cache key is
   recipe id + version + `query_sha256` + parameter values, so a rebuilt
   query never reuses old rows. Items with no rows are cached too.

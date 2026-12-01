@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>TogoBridge 送信の確認</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: var(--font-sans, system-ui, sans-serif); font-size: 14px; margin: 12px; color: var(--color-text-primary, CanvasText); background: transparent; }
+  h1 { font-size: 15px; margin: 0 0 6px; }
+  .muted { color: var(--color-text-secondary, GrayText); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 8px 0; }
+  dt { font-weight: 600; font-size: 13px; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .items { font-family: ui-monospace, monospace; font-size: 12px; max-height: 180px; overflow: auto; border: 1px solid var(--color-border-primary, #8884); padding: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre { font-size: 12px; max-height: 240px; overflow: auto; border: 1px solid var(--color-border-primary, #8884); padding: 6px; }
+  details { margin: 6px 0; }
+  summary { cursor: pointer; }
+  button { font-size: 14px; padding: 6px 16px; margin-right: 8px; }
+  .note { font-size: 12px; margin: 6px 0; }
+  #status { margin: 8px 0; white-space: pre-wrap; }
+  #error { color: #c33; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>送信の確認</h1>
+<div id="summary" class="muted">読み込み中…</div>
+<div id="body" hidden>
+  <dl>
+    <dt>状態</dt><dd id="state"></dd>
+    <dt>手順</dt><dd id="recipe"></dd>
+    <dt>送信先</dt><dd id="endpoint"></dd>
+    <dt>元の列</dt><dd id="source"></dd>
+    <dt>件数</dt><dd id="counts"></dd>
+  </dl>
+  <div id="itemsBox">
+    <div class="note">送信する項目（この画面だけに表示。モデルには渡しません）:</div>
+    <div class="items" id="items"></div>
+  </div>
+  <details id="rejectedBox" hidden><summary>形式が合わないため送らない値（<span id="nrej"></span>件）</summary><div class="items" id="rejected"></div></details>
+  <details><summary>送信する問い合わせ（SPARQL）</summary>
+    <div class="note muted">VALUES の行に、上の項目が分割ごとに入ります（例題の値はその位置を示すだけです）。</div>
+    <pre id="query"></pre>
+  </details>
+  <p class="note muted">送信の内容は、作業用フォルダの送信記録（sendlog/sendlog.jsonl）に残ります。</p>
+  <div><button id="send" disabled>送信する</button><button id="discard" disabled>送信しない</button></div>
+</div>
+<div id="status" class="muted"></div>
+<div id="error"></div>
+<!--MCP_APPS_SDK-->
+<script type="module">
+  const STATE = { planned: '確認待ち（未送信）', running: '実行中', done: '完了', partial: '一部未取得', failed: '失敗', discarded: '取り消し済み' };
+  const $ = (id) => document.getElementById(id);
+  const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  const showError = (m) => { $('error').textContent = m; };
+
+  const { App } = globalThis.McpApps;
+  const app = new App({ name: 'togobridge-confirm', version: '1' });
+  let planId = null;
+
+  function render(plan) {
+    const c = plan.counts;
+    $('summary').textContent = `送信計画 ${plan.id}`;
+    $('state').textContent = STATE[plan.state] ?? plan.state;
+    const params = Object.entries(plan.params).map(([k, v]) => `${k}=${v}`).join('、');
+    $('recipe').textContent = `${plan.recipe.title_ja}（${plan.recipe.id} 版${plan.recipe.version}${params ? '、' + params : ''}）`;
+    $('endpoint').textContent = plan.endpoint;
+    $('source').textContent = `表 ${plan.source.table} の列「${plan.source.column}」`;
+    let counts = `送る項目 ${c.n_items}件（${c.n_batches}回に分けて送信）、形式が合わず送らない ${c.n_rejected}件`;
+    const r = plan.result;
+    if (r) counts += `\n結果あり ${r.n_with_rows}件、結果なし ${c.n_items - r.n_pending - r.n_with_rows}件、未取得 ${r.n_pending}件`;
+    $('counts').textContent = counts;
+    $('counts').style.whiteSpace = 'pre-wrap';
+
+    const items = plan.items ?? [];
+    $('itemsBox').hidden = items.length === 0;
+    $('items').textContent = items.join('\n');
+    const rej = plan.rejected ?? [];
+    $('rejectedBox').hidden = rej.length === 0;
+    $('nrej').textContent = String(rej.length);
+    $('rejected').textContent = rej.join('\n');
+    $('query').textContent = plan.query_template;
+
+    const send = $('send'), discard = $('discard');
+    send.textContent = plan.state === 'planned' ? '送信する' : '未取得の分を再送信';
+    send.disabled = !(['planned', 'partial', 'failed'].includes(plan.state) && c.n_items > 0);
+    send.hidden = !['planned', 'partial', 'failed'].includes(plan.state);
+    discard.disabled = plan.state !== 'planned';
+    discard.hidden = plan.state !== 'planned';
+    if (plan.error) $('status').textContent = plan.error;
+    $('body').hidden = false;
+  }
+
+  async function load() {
+    const r = await app.callServerTool({ name: 'get_plan', arguments: { plan_id: planId } });
+    if (r.isError) throw new Error(textOf(r));
+    render(JSON.parse(textOf(r)).plan);
+  }
+
+  async function act(tool, busy) {
+    $('send').disabled = true; $('discard').disabled = true;
+    showError('');
+    $('status').textContent = busy;
+    try {
+      const r = await app.callServerTool({ name: tool, arguments: { plan_id: planId } });
+      const text = textOf(r);
+      if (r.isError) throw new Error(text);
+      $('status').textContent = tool === 'run_plan' ? '送信が終わりました。チャットに戻って、続きを依頼してください。' : '取り消しました。何も送信していません。';
+      // Counts only (the server built this text with the same rules as any model-visible result).
+      try { await app.updateModelContext({ content: [{ type: 'text', text }] }); } catch { /* optional */ }
+    } catch (e) {
+      $('status').textContent = '';
+      showError((tool === 'run_plan' ? '送信できませんでした: ' : '取り消せませんでした: ') + (e?.message ?? e));
+    }
+    try { await load(); } catch (e) { showError('計画を読み直せませんでした: ' + (e?.message ?? e)); }
+  }
+
+  $('send').onclick = () => act('run_plan', '送信しています…（件数によっては数分かかります）');
+  $('discard').onclick = () => act('discard_plan', '取り消しています…');
+
+  app.ontoolresult = async (params) => {
+    planId = params?.structuredContent?.plan_id ?? null;
+    if (!planId) { $('summary').textContent = '送信計画を作れませんでした。チャットのメッセージを確認してください。'; return; }
+    try { await load(); } catch (e) { showError('計画を読み込めませんでした: ' + (e?.message ?? e)); }
+  };
+
+  try { await app.connect(); } catch (e) { showError('画面を接続できませんでした: ' + (e?.message ?? e)); }
+</script>
+</body>
+</html>
