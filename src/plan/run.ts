@@ -122,6 +122,7 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
       n_rows: nRows,
       n_batches_sent: res.batches.filter((b) => b.status === 'ok').length,
       n_batches_failed: res.batches.filter((b) => b.status !== 'ok').length,
+      n_batches_empty: res.batches.filter((b) => b.status === 'ok' && b.n_rows === 0).length,
       unmatched_rows: res.unmatched_rows,
       finished_at: new Date().toISOString(),
     };

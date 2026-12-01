@@ -447,9 +447,9 @@ Two processes may serve one workspace at the same time. Consequences:
   prototype design kept 30 of 60 (second process crashed with
   `ENOTEMPTY`); `store.ts` kept 60 of 60, median 27 ms per write. To repeat
   on Windows 11 (rename semantics differ: retried on EPERM/EBUSY).
-- Tools move from `duck.ts` (`runStatement` / `markDirty`) to
-  `withRead` / `withWrite` as they are rewritten; `duck.ts` stays only
-  for the ported tests until then.
+- All tools use `withRead` / `withWrite`; the prototype's `duck.ts` and
+  its tests were removed on 2026-12-01 (`scripts/multiproc/` now runs the
+  `store` design only).
 
 ### 6.6 Paths TogoBridge cannot control (user guide, 仕様書2.3.3)
 
@@ -530,6 +530,42 @@ Implemented in `src/fetch/` (2026-12-01):
   between the user's and the literature IC50, flagged at ≥10×.
 - Zero-row results for a whole batch are flagged as possible silent
   failure, not reported as "no data".
+
+Implemented (2026-12-01):
+
+- Result table (`src/join/join.ts`): built inside each `withRead` call as
+  the temp table `_result` and never stored. It is the user's table (same
+  rows, same order) LEFT JOINed with one aggregate row per distinct value
+  of each plan's source column. The latest executed plan per (recipe,
+  column, parameters) is joined; a plan whose recipe version changed is
+  skipped and reported. Each plan adds `<recipe>_n`, the recipe's output
+  columns and `<recipe>_status`: あり (results), なし (sent, no rows),
+  未取得 (pending), 形式不一致 (rejected by the input pattern, never sent),
+  空欄 (missing). Clashing names get a numeric suffix.
+- Aggregation (`src/join/aggregate.ts`), in TypeScript: `list` keeps
+  output columns aligned (distinct tuples, sorted; values joined with
+  `; `); `numeric_summary` gives n, median, q25, q75 (as `quantile_cont`)
+  of the first output column and distinct lists of the others (units);
+  `first` takes the first row. Transforms `local_name`, `obo_curie`.
+- `summarize`: per measurement column the numeric / non-numeric / missing
+  counts, median and quartiles (only with ≥5 values), and the number of
+  Tukey outliers; no min or max (each is one measured value). Per plan the
+  rows and distinct values by status and the rate, low-support items
+  (`numeric_summary`, n below `low_support_threshold`, default 5), batches
+  with zero rows, unmatched rows and pending items. With `compare`
+  (example 1), rows where the user's value and the literature median differ
+  ≥10× (units assumed equal; stated in the text). The text fills a byte
+  budget in priority order and says what it left out.
+- `export` (`src/export/export.ts`): xlsx with 結果 (measurement columns as
+  numbers), 未解決 (per plan, each distinct value without results, with
+  status and row count), 送信記録 (send-log records of the table's plans;
+  long item lists are split over rows to stay under Excel's cell limit)
+  and 処理の来歴 (source file, column roles, and per plan recipe id /
+  version / sha256, TogoMCP ref, query sha256, endpoint, parameters,
+  state and counts); csv is 結果 only, UTF-8 with BOM. The model gets the
+  path and sheet sizes.
+- The 1:N-preserving join (prototype `record_conversion`) comes with ID
+  conversion (§5.4), its only user.
 
 ## 10. Port map from TogoBench v0.1.0
 

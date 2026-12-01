@@ -79,6 +79,7 @@ export function planStatusText(p: Plan): string {
       `- 結果あり ${r.n_with_rows}件（異なる値の ${pct(r.n_with_rows, c.n_distinct)}）、結果なし ${without}件、未取得 ${r.n_pending}件`,
       `- 取得した行 ${r.n_rows}行、送信 ${r.n_batches_sent}回（失敗・未実施 ${r.n_batches_failed}回）、以前の結果を再利用 ${r.n_cached}件`,
     );
+    if ((r.n_batches_empty ?? 0) > 0) lines.push(`- 注意: 結果が1行もなかった送信が ${r.n_batches_empty}回あります（問い合わせが合っていない可能性があります）。`);
     if (r.unmatched_rows > 0) lines.push(`- 注意: 項目に対応づけられなかった行が ${r.unmatched_rows}行あり、除きました。`);
   }
   if (p.error) lines.push(`- ${p.error}`);

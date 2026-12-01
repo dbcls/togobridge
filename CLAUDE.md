@@ -114,7 +114,7 @@ togobridge/
 │   ├── index.ts             server entry; registers tools and ui:// resources
 │   ├── settings.ts          user_config → typed settings
 │   ├── workspace.ts         workspace dir layout            (ported)
-│   ├── db/duck.ts           DuckDB-WASM + snapshots          (ported)
+│   ├── db/store.ts          DuckDB-WASM, snapshot generations, lock
 │   ├── table/
 │   │   ├── ingest.ts        CSV/TSV/XLSX → DuckDB            (ported, XLSX reworked)
 │   │   ├── probe.ts         column role inference            (ported, improved)
@@ -132,11 +132,9 @@ togobridge/
 │   │   └── resolve/         name → ID (chembl.ts, hgnc.ts)
 │   ├── join/
 │   │   ├── aggregate.ts     per-key aggregation             (from record_enrichment)
-│   │   └── join.ts          1:N-preserving LEFT JOIN        (from record_conversion)
-│   ├── audit/
-│   │   ├── audit.ts         thresholds and warnings          (ported)
-│   │   └── summarize.ts     stats, Tukey outliers            (ported)
-│   ├── export/xlsx.ts       result + unresolved + send log sheets
+│   │   └── join.ts          result table: plans' aggregates LEFT JOINed
+│   ├── audit/summarize.ts   counts, rates, stats, Tukey outliers (reworked)
+│   ├── export/export.ts     result + unresolved + send log + provenance
 │   ├── ui/                  MCP Apps HTML (columns.html, confirm.html)
 │   └── tools/               one file per tool, registerXxx(server)
 ├── examples/                compound_screening, deg_list   (ported), variant_list (new)
@@ -161,7 +159,7 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - All filesystem writes go through `src/workspace.ts`.
 - No `console.log` (it corrupts the stdio channel); use `console.error`.
 - Model-facing text is Japanese, short and templated (`src/tools/messages.ts`).
-- Every tool that mutates DuckDB calls `markDirty()` after its last write.
+- DuckDB access goes through `withRead` / `withWrite` (`src/db/store.ts`).
 
 ## Known pitfalls (carried over from the prototype)
 
@@ -200,13 +198,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 
 ## Status
 
-- [x] Skeleton and port (specs §10): `db/duck.ts`, `workspace.ts`,
-  `table/{ingest,probe,manifest,adapters}.ts`, `audit/{audit,summarize}.ts`,
+- [x] Skeleton and port (specs §10): `db/duck.ts` (since removed), `workspace.ts`,
+  `table/{ingest,probe,manifest,adapters}.ts`, `audit/{audit,summarize}.ts` (since reworked),
   examples, CI, MCPB packaging; `settings.ts`, `tools/result.ts`,
   `list_work`. Tests pass; `npm run pack` builds `togobridge.mcpb`.
 - [x] Licence: MIT, copyright DBCLS (`LICENSE`).
-- [ ] Ported `summarize` (`audit/`, still on `db/duck.ts`) is not
-  registered; rework it on `db/store.ts` without values to the model.
 - [x] MCP Apps spike on macOS: MCP Apps adopted (specs §6.2, `docs/spike-mcp-apps.md`, branch `spike/mcp-apps`); `exceljs` for XLSX.
 - [x] Two-process DuckDB test: `src/db/store.ts` adopted (specs §6.5).
 - [x] `open_table` (CSV/TSV incl. Shift_JIS, XLSX via exceljs; deterministic roles in `table/classify.ts`), column view `ui/columns.html` with app-only `get_columns` / `set_column_roles`, `list_work` on `db/store.ts`. Leak tests in `tests/open_table.test.ts`.
@@ -221,4 +217,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   recipe loader `src/recipes/loader.ts`, plans in `list_work`. Tests in
   `tests/plan.test.ts` (leaks, cache reuse, two processes). Not yet checked
   by eye in Claude Desktop.
+- [x] Join, `summarize`, `export` (specs §9): `src/join/{aggregate,join}.ts`
+  build the result table per call (temp table, not stored);
+  `src/audit/summarize.ts` (counts, rates, robust stats, low support,
+  empty batches, 10-fold check); `src/export/export.ts` (xlsx with 結果,
+  未解決, 送信記録, 処理の来歴; csv). `db/duck.ts` and the ported audit code
+  removed. Tests in `tests/join.test.ts`. The 1:N join for ID conversion
+  comes with TogoID (§5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

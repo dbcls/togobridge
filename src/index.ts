@@ -15,7 +15,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAllTools } from './tools/index.js';
-import { closeConnection } from './db/duck.js';
 
 // Surface anything that would otherwise vanish silently. Without these,
 // a thrown error during initialize handling can kill the process with no
@@ -45,15 +44,9 @@ async function main(): Promise<void> {
   await server.connect(transport);
   console.error('[TogoBridge] transport connected; awaiting messages');
 
-  // Tear down on signals so the DuckDB snapshot is flushed.
-  const shutdown = async () => {
-    try {
-      await closeConnection();
-    } catch (err) {
-      console.error('[TogoBridge] error during DuckDB shutdown:', err);
-    }
-    process.exit(0);
-  };
+  // Every write is published as a snapshot generation when it happens
+  // (src/db/store.ts), so there is nothing to flush on exit.
+  const shutdown = () => process.exit(0);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
