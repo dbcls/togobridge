@@ -299,8 +299,12 @@ describe('runSparqlStep', () => {
   });
 
   it('leaves batches not started before the deadline pending', async () => {
+    // A fake clock that advances 10 s per answered request, so the outcome
+    // does not depend on machine speed (CI: WASM start-up alone can take
+    // longer than a short real deadline). Real per-batch timeouts stay >= 5 s.
+    let clock = 0;
     reset(async (q, b, res) => {
-      await wait(80);
+      clock += 10_000;
       await sparqlHandler(q, b, res);
     });
     const root = mkdtempSync(join(tmpdir(), 'togobridge-step-'));
@@ -312,12 +316,15 @@ describe('runSparqlStep', () => {
       storeRoot: root,
       client: client(),
       concurrency: 1,
-      deadlineMs: 120,
+      deadlineMs: 15_000,
+      now: () => clock,
     });
+    // Batches start at t=0 and t=10 s; the third would start at t=20 s > 15 s.
     expect(res.state).toBe('partial');
-    expect(res.batches.filter((b) => b.status === 'skipped').length).toBeGreaterThan(0);
-    expect(res.fetched.length + res.pending.length).toBe(6);
-    expect((await cacheLookup(root, res.cache_key, res.endpoint, items)).size).toBe(res.fetched.length);
+    expect(res.batches.map((b) => b.status)).toEqual(['ok', 'ok', 'skipped', 'skipped', 'skipped', 'skipped']);
+    expect(res.fetched).toEqual(['P00001', 'P00002']);
+    expect(res.pending).toEqual(['P00003', 'P00004', 'P00005', 'P00006']);
+    expect((await cacheLookup(root, res.cache_key, res.endpoint, items)).size).toBe(2);
   });
 
   it('refuses an endpoint override outside allowed_endpoints without sending', async () => {
