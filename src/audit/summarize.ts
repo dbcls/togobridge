@@ -1,469 +1,258 @@
-// Ported from togobench v0.1.0 (MIT): src/tools/summarize.ts
+// Reworked from togobench v0.1.0 (MIT): src/tools/summarize.ts, src/audit.ts
 /**
- * `summarize` tool — quality-aware overview of a DuckDB table.
+ * Audit of a table and its joined results (docs/specs.md §9). Returns a
+ * report of counts, rates and robust statistics only (CLAUDE.md hard rule
+ * 1): no keys, no names, and no min/max (a min or max is one measured
+ * value). Statistics need at least MIN_N_FOR_STATS values.
  *
- * Always emits row count + per-column missing rate, plus min/median/max
- * and a Tukey-fence outlier count for numeric columns.
- *
- * On top of that, summarize introspects the table for the artifact shapes
- * produced by the other tools and overlays the relevant audit:
- *
- *   - resolution table (column `confidence`)              → HIGH/MEDIUM/UNRESOLVED
- *                                                            breakdown + auditResolution
- *   - conversion result (siblings `__pairs`, `__unresolved`)
- *                                                          → unique sources/targets,
- *                                                            expansion ratio, unresolved
- *   - enrichment result (sibling `__agg`)                 → enriched-row ratio,
- *                                                            low-support key list
- *
- * Researchers consult `summarize` to know when *not* to trust a row, so
- * the formatted text report leads with whichever overlay applies.
+ * - per measurement column: values, non-numeric, missing; median and
+ *   quartiles; number of Tukey outliers (1.5 IQR)
+ * - per joined plan: rows and distinct values by status, resolution rate,
+ *   low-support items (numeric_summary: n below the threshold), batches
+ *   that returned no rows (possible silent failure), pending items
+ * - optional fold check (example 1): rows where the user's value and the
+ *   literature median differ by FOLD_FLAG or more
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import { safeIdentifier, selectRows, sqlString } from '../db/duck.js';
-import {
-  auditResolution,
-  formatAudit,
-  type AuditEntry,
-} from './audit.js';
+import type { Connection } from '../db/store.js';
+import { ITEM_STATUS, RESULT_TABLE, type JoinedPlan, type ResultInfo } from '../join/join.js';
+import type { Manifest } from '../table/manifest.js';
+import { quoteIdent } from '../table/ingest.js';
 
-export interface ColumnSummary {
-  name: string;
-  data_type: string;
-  missing: number;
-  missing_rate: number;
-  numeric?: {
-    min: number | null;
-    median: number | null;
-    max: number | null;
-    q25: number | null;
-    q75: number | null;
-    outliers: number;
-  };
+export const MIN_N_FOR_STATS = 5;
+export const FOLD_FLAG = 10;
+export const DEFAULT_LOW_SUPPORT = 5;
+
+export interface MeasurementSummary {
+  column: string;
+  n_numeric: number;
+  n_non_numeric: number;
+  n_missing: number;
+  median: number | null;
+  q25: number | null;
+  q75: number | null;
+  n_outliers: number | null;
 }
 
-export interface ResolutionOverlay {
-  breakdown: { HIGH: number; MEDIUM: number; UNRESOLVED: number };
-  audit: ReadonlyArray<AuditEntry>;
+export interface PlanSummary {
+  plan_id: string;
+  recipe_id: string;
+  column: string;
+  state: string;
+  rows: Record<string, number>;
+  values: Record<string, number>;
+  n_rows_with_value: number;
+  n_values: number;
+  /** Rows with results / rows with a value. */
+  row_rate: number | null;
+  n_low_support: number | null;
+  n_batches_empty: number;
+  unmatched_rows: number;
 }
 
-export interface ConversionOverlay {
-  pairs_table: string;
-  unresolved_table: string;
-  pair_count: number;
-  unique_source_count: number;
-  unique_target_count: number;
-  unresolved_count: number;
-  expansion_ratio: number;
-}
-
-export interface EnrichmentOverlay {
-  agg_table: string;
-  agg_row_count: number;
-  joined_row_count: number;
-  enriched_row_count: number;
-  enriched_ratio: number;
-  low_support_threshold: number;
-  low_support_count: number;
-  low_support_keys: string[];
+export interface FoldCheck {
+  column: string;
+  recipe_id: string;
+  n_compared: number;
+  n_flagged: number;
+  n_missing_user: number;
+  n_missing_literature: number;
 }
 
 export interface SummaryReport {
   table: string;
-  rows: number;
-  columns: ColumnSummary[];
-  resolution?: ResolutionOverlay;
-  conversion?: ConversionOverlay;
-  enrichment?: EnrichmentOverlay;
+  n_rows: number;
+  measurements: MeasurementSummary[];
+  plans: PlanSummary[];
+  skipped: ResultInfo['skipped'];
+  fold?: FoldCheck;
 }
 
-export interface SummarizeArgs {
-  table_name: string;
-  /** Threshold for the n_lit-based low-support detection. Default 5. */
-  low_support_threshold?: number;
-  /** How many low-support / unresolved keys to enumerate in the text report. Default 10. */
-  top_n?: number;
+export class SummarizeError extends Error {}
+
+function one(con: Connection, sql: string): Record<string, unknown> {
+  return (con.query(sql).toArray()[0]?.toJSON() ?? {}) as Record<string, unknown>;
 }
 
-const NUMERIC_PREFIXES =
-  /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|REAL|FLOAT|DOUBLE|DECIMAL|NUMERIC)/;
-
-function isNumericType(duckType: string): boolean {
-  return NUMERIC_PREFIXES.test(duckType.toUpperCase());
+/** Numeric value of a VARCHAR cell; NULL when missing or not a number. */
+function numExpr(col: string): string {
+  return `TRY_CAST(replace(trim(${quoteIdent(col)}), ',', '') AS DOUBLE)`;
 }
 
-async function tableExists(name: string): Promise<boolean> {
-  const rows = await selectRows(`
-    SELECT 1 AS x FROM information_schema.tables
-    WHERE table_name = ${sqlString(name)}
-    LIMIT 1
-  `);
-  return rows.length > 0;
-}
-
-async function columnExists(table: string, column: string): Promise<boolean> {
-  const rows = await selectRows(`
-    SELECT 1 AS x FROM information_schema.columns
-    WHERE table_name = ${sqlString(table)}
-      AND column_name = ${sqlString(column)}
-    LIMIT 1
-  `);
-  return rows.length > 0;
-}
-
-export async function summarizeTable(
-  args: SummarizeArgs,
-): Promise<SummaryReport> {
-  const safe = safeIdentifier(args.table_name);
-  const lowSupportThreshold = args.low_support_threshold ?? 5;
-  const topN = args.top_n ?? 10;
-
-  const totalRows = (await selectRows(
-    `SELECT COUNT(*) AS n FROM ${safe}`,
-  )) as Array<{ n: bigint | number }>;
-  const total = Number(totalRows[0]?.n ?? 0);
-
-  const cols = await selectRows(`
-    SELECT column_name, data_type
-    FROM information_schema.columns
-    WHERE table_name = ${sqlString(safe)}
-    ORDER BY ordinal_position
-  `);
-
-  const columns: ColumnSummary[] = [];
-  for (const c of cols) {
-    const colName = String(c['column_name']);
-    const dtype = String(c['data_type']);
-    const safeCol = safeIdentifier(colName);
-    let missing = 0;
-    if (total > 0) {
-      const nullRows = await selectRows(`
-        SELECT COUNT(*) AS n FROM ${safe} WHERE ${safeCol} IS NULL
-      `);
-      missing = Number(nullRows[0]?.['n'] ?? 0);
-    }
-    const summary: ColumnSummary = {
-      name: colName,
-      data_type: dtype,
-      missing,
-      missing_rate: total === 0 ? 0 : missing / total,
+export function measurementSummary(con: Connection, table: string, column: string, isMissing: (v: string) => boolean): MeasurementSummary {
+  const c = quoteIdent(column);
+  const values = con
+    .query(`SELECT trim(${c}) AS v, ${numExpr(column)} AS x FROM ${quoteIdent(table)}`)
+    .toArray()
+    .map((r: { toJSON(): Record<string, unknown> }) => r.toJSON() as { v: string | null; x: number | null });
+  let missing = 0;
+  let nonNumeric = 0;
+  const xs: number[] = [];
+  for (const { v, x } of values) {
+    if (v === null || v.length === 0 || isMissing(v)) missing++;
+    else if (x === null || !Number.isFinite(x)) nonNumeric++;
+    else xs.push(x);
+  }
+  const s: MeasurementSummary = { column, n_numeric: xs.length, n_non_numeric: nonNumeric, n_missing: missing, median: null, q25: null, q75: null, n_outliers: null };
+  if (xs.length >= MIN_N_FOR_STATS) {
+    xs.sort((a, b) => a - b);
+    const q = (p: number) => {
+      const pos = (xs.length - 1) * p;
+      const lo = Math.floor(pos);
+      return xs[lo]! + (xs[Math.ceil(pos)]! - xs[lo]!) * (pos - lo);
     };
-    if (isNumericType(dtype) && total - missing >= 4) {
-      const numStats = await selectRows(`
-        SELECT
-          ROUND(MIN(${safeCol}), 3)                    AS minv,
-          ROUND(MAX(${safeCol}), 3)                    AS maxv,
-          ROUND(MEDIAN(${safeCol}), 3)                 AS medv,
-          ROUND(QUANTILE_CONT(${safeCol}, 0.25), 3)    AS q25,
-          ROUND(QUANTILE_CONT(${safeCol}, 0.75), 3)    AS q75
-        FROM ${safe}
-        WHERE ${safeCol} IS NOT NULL
-      `);
-      const r = numStats[0] ?? {};
-      const q25 = numericOrNull(r['q25']);
-      const q75 = numericOrNull(r['q75']);
-      let outliers = 0;
-      if (q25 !== null && q75 !== null && q75 > q25) {
-        const iqr = q75 - q25;
-        const lo = q25 - 1.5 * iqr;
-        const hi = q75 + 1.5 * iqr;
-        const out = await selectRows(`
-          SELECT COUNT(*) AS n
-          FROM ${safe}
-          WHERE ${safeCol} IS NOT NULL
-            AND (${safeCol} < ${lo} OR ${safeCol} > ${hi})
-        `);
-        outliers = Number(out[0]?.['n'] ?? 0);
-      }
-      summary.numeric = {
-        min: numericOrNull(r['minv']),
-        max: numericOrNull(r['maxv']),
-        median: numericOrNull(r['medv']),
-        q25,
-        q75,
-        outliers,
-      };
-    }
-    columns.push(summary);
+    s.q25 = q(0.25);
+    s.median = q(0.5);
+    s.q75 = q(0.75);
+    const iqr = s.q75 - s.q25;
+    s.n_outliers = xs.filter((x) => x < s.q25! - 1.5 * iqr || x > s.q75! + 1.5 * iqr).length;
   }
+  return s;
+}
 
-  const report: SummaryReport = {
-    table: safe,
-    rows: total,
-    columns,
+function planSummary(con: Connection, jp: JoinedPlan, k: number, lowSupport: number): PlanSummary {
+  const st = quoteIdent(jp.status_column);
+  const rows: Record<string, number> = {};
+  for (const r of con.query(`SELECT ${st} AS s, COUNT(*) AS n FROM ${RESULT_TABLE} GROUP BY 1`).toArray()) {
+    const o = r.toJSON() as { s: string; n: unknown };
+    rows[o.s] = Number(o.n);
+  }
+  const values: Record<string, number> = {};
+  for (const r of con.query(`SELECT status AS s, COUNT(*) AS n FROM _agg_${k} GROUP BY 1`).toArray()) {
+    const o = r.toJSON() as { s: string; n: unknown };
+    values[o.s] = Number(o.n);
+  }
+  const withValue = Object.entries(rows).filter(([s]) => s !== ITEM_STATUS.empty).reduce((a, [, n]) => a + n, 0);
+  const nValues = Object.entries(values).filter(([s]) => s !== ITEM_STATUS.empty).reduce((a, [, n]) => a + n, 0);
+  let low: number | null = null;
+  if (jp.recipe.output.aggregate === 'numeric_summary') {
+    const nCol = jp.columns.findIndex((c) => c.agg === 'n');
+    low = Number(one(con, `SELECT COUNT(*) AS n FROM _agg_${k} WHERE status = '${ITEM_STATUS.found}' AND c${nCol} < ${lowSupport}`)['n'] ?? 0);
+  }
+  return {
+    plan_id: jp.plan.id,
+    recipe_id: jp.recipe.id,
+    column: jp.plan.source.column,
+    state: jp.plan.state,
+    rows,
+    values,
+    n_rows_with_value: withValue,
+    n_values: nValues,
+    row_rate: withValue === 0 ? null : (rows[ITEM_STATUS.found] ?? 0) / withValue,
+    n_low_support: low,
+    n_batches_empty: jp.plan.result?.n_batches_empty ?? 0,
+    unmatched_rows: jp.plan.result?.unmatched_rows ?? 0,
   };
+}
 
-  if (await columnExists(safe, 'confidence')) {
-    report.resolution = await buildResolutionOverlay(safe);
-  }
+function foldCheck(con: Connection, info: ResultInfo, column: string, recipeId: string): FoldCheck {
+  if (!info.base_columns.includes(column)) throw new SummarizeError(`列 ${column} は表にありません。`);
+  const jp = [...info.joined].reverse().find((j) => j.recipe.id === recipeId);
+  if (!jp) throw new SummarizeError(`表に結合済みのレシピ ${recipeId} の結果がありません。`);
+  if (jp.recipe.output.aggregate !== 'numeric_summary') throw new SummarizeError(`レシピ ${recipeId} は数値の要約ではないため比べられません。`);
+  const med = jp.columns.find((c) => c.agg.endsWith('_median'));
+  if (!med) throw new SummarizeError(`レシピ ${recipeId} に中央値の列がありません。`);
+  const u = numExpr(column);
+  const l = quoteIdent(med.name);
+  const r = one(
+    con,
+    `SELECT
+       COUNT(*) FILTER (WHERE ${u} > 0 AND ${l} > 0) AS compared,
+       COUNT(*) FILTER (WHERE ${u} > 0 AND ${l} > 0 AND greatest(${u} / ${l}, ${l} / ${u}) >= ${FOLD_FLAG}) AS flagged,
+       COUNT(*) FILTER (WHERE NOT coalesce(${u} > 0, false)) AS no_user,
+       COUNT(*) FILTER (WHERE coalesce(${u} > 0, false) AND NOT coalesce(${l} > 0, false)) AS no_lit
+     FROM ${RESULT_TABLE}`,
+  );
+  return {
+    column,
+    recipe_id: recipeId,
+    n_compared: Number(r['compared'] ?? 0),
+    n_flagged: Number(r['flagged'] ?? 0),
+    n_missing_user: Number(r['no_user'] ?? 0),
+    n_missing_literature: Number(r['no_lit'] ?? 0),
+  };
+}
 
-  const pairsTable = `${safe}__pairs`;
-  const unresolvedTable = `${safe}__unresolved`;
-  if ((await tableExists(pairsTable)) && (await tableExists(unresolvedTable))) {
-    report.conversion = await buildConversionOverlay(
-      pairsTable,
-      unresolvedTable,
-    );
-  }
+export interface SummarizeOptions {
+  lowSupport?: number;
+  compare?: { column: string; recipe: string };
+}
 
-  const aggTable = `${safe}__agg`;
-  if (await tableExists(aggTable)) {
-    report.enrichment = await buildEnrichmentOverlay(
-      safe,
-      aggTable,
-      lowSupportThreshold,
-      topN,
-    );
-  }
-
+/** Requires `_result` built by buildResult() in the same connection. */
+export function summarizeResult(con: Connection, info: ResultInfo, manifest: Manifest | null, isMissing: (v: string) => boolean, opts: SummarizeOptions = {}): SummaryReport {
+  const measurementCols = (manifest?.columns ?? []).filter((c) => c.role === 'measurement' && info.base_columns.includes(c.name)).map((c) => c.name);
+  const report: SummaryReport = {
+    table: info.table,
+    n_rows: info.n_rows,
+    measurements: measurementCols.map((c) => measurementSummary(con, info.table, c, isMissing)),
+    plans: info.joined.map((jp, k) => planSummary(con, jp, k, opts.lowSupport ?? DEFAULT_LOW_SUPPORT)),
+    skipped: info.skipped,
+  };
+  if (opts.compare) report.fold = foldCheck(con, info, opts.compare.column, opts.compare.recipe);
   return report;
 }
 
-function numericOrNull(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
+// ---------------------------------------------------------------- text
+
+/** Text budget, below the 2 KB result cap (tools/result.ts) with room for a tail line. */
+const BUDGET_BYTES = 1800;
+
+function fmt(x: number | null): string {
+  if (x === null) return '—';
+  if (x === 0) return '0';
+  const a = Math.abs(x);
+  return a >= 1e5 || a < 1e-3 ? x.toExponential(2) : String(Number(x.toPrecision(3)));
 }
 
-async function buildResolutionOverlay(
-  table: string,
-): Promise<ResolutionOverlay> {
-  const rows = await selectRows(`
-    SELECT confidence, COUNT(*) AS n FROM ${table} GROUP BY confidence
-  `);
-  const breakdown = { HIGH: 0, MEDIUM: 0, UNRESOLVED: 0 };
-  for (const r of rows) {
-    const c = String(r['confidence'] ?? 'UNKNOWN');
-    const n = Number(r['n'] ?? 0);
-    if (c === 'HIGH' || c === 'MEDIUM' || c === 'UNRESOLVED') {
-      breakdown[c] = n;
-    } else {
-      breakdown.UNRESOLVED += n;
+function pct(n: number, d: number): string {
+  return d === 0 ? '—' : `${((100 * n) / d).toFixed(1)}%`;
+}
+
+function short(s: string): string {
+  return s.length > 40 ? `${s.slice(0, 39)}…` : s;
+}
+
+/** Sections in priority order; whole sections are dropped once the budget is spent. */
+export function formatSummary(r: SummaryReport, lowSupport = DEFAULT_LOW_SUPPORT): string {
+  const sections: string[][] = [[`表 ${r.table}: ${r.n_rows}行`]];
+  if (r.fold) {
+    const f = r.fold;
+    sections.push([
+      `比較（列 ${short(f.column)} と ${f.recipe_id} の文献値の中央値、単位が同じ前提）: 比べた ${f.n_compared}行のうち ${FOLD_FLAG}倍以上離れた行 ${f.n_flagged}行（${pct(f.n_flagged, f.n_compared)}）、利用者の値なし ${f.n_missing_user}行、文献値なし ${f.n_missing_literature}行`,
+    ]);
+  }
+  if (r.plans.length === 0) sections.push(['結合済みの取得結果はありません。']);
+  for (const p of r.plans) {
+    const v = (s: string) => p.values[s] ?? 0;
+    const w = (s: string) => p.rows[s] ?? 0;
+    const L = [
+      `取得結果 ${p.recipe_id}（列 ${short(p.column)}、計画 ${p.plan_id}）: 結果あり ${w(ITEM_STATUS.found)}行（値のある行の ${pct(w(ITEM_STATUS.found), p.n_rows_with_value)}）、なし ${w(ITEM_STATUS.none)}、未取得 ${w(ITEM_STATUS.pending)}、形式不一致 ${w(ITEM_STATUS.rejected)}、空欄 ${w(ITEM_STATUS.empty)}；異なる値 ${p.n_values}件中 結果あり ${v(ITEM_STATUS.found)}件`,
+    ];
+    if (p.n_low_support !== null && p.n_low_support > 0) L.push(`- 注意: 文献の測定が${lowSupport}件未満の値 ${p.n_low_support}件（比較の信頼性が低い）`);
+    if (p.n_batches_empty > 0) L.push(`- 注意: 結果が1行もなかった送信 ${p.n_batches_empty}回（問い合わせが合っていない可能性）`);
+    if (p.unmatched_rows > 0) L.push(`- 注意: 項目に対応づけられず除いた行 ${p.unmatched_rows}行`);
+    if (v(ITEM_STATUS.pending) > 0) L.push('- 未取得の値は get_plan_status で計画を開くと再送信できます');
+    sections.push(L);
+  }
+  for (const sk of r.skipped) sections.push([`計画 ${sk.plan_id}: ${sk.reason}`]);
+  for (const m of r.measurements) {
+    let s = `測定値 ${short(m.column)}: 数値 ${m.n_numeric}、数値でない ${m.n_non_numeric}、空欄 ${m.n_missing}`;
+    s += m.median !== null ? `；中央値 ${fmt(m.median)}（四分位 ${fmt(m.q25)}〜${fmt(m.q75)}）、外れ値 ${m.n_outliers}件` : `；${MIN_N_FOR_STATS}件未満のため統計なし`;
+    sections.push([s]);
+  }
+  const tail = '個々の値と該当する行は、export で書き出したファイルで確認できます。';
+  const out: string[] = [];
+  let bytes = Buffer.byteLength(tail, 'utf8');
+  for (let i = 0; i < sections.length; i++) {
+    const text = sections[i]!.join('\n');
+    const b = Buffer.byteLength(text, 'utf8') + 1;
+    if (bytes + b > BUDGET_BYTES) {
+      out.push(`（ほか${sections.length - i}項目は省略）`);
+      break;
     }
+    out.push(text);
+    bytes += b;
   }
-  const audit = await auditResolution(table);
-  return { breakdown, audit };
-}
-
-async function buildConversionOverlay(
-  pairsTable: string,
-  unresolvedTable: string,
-): Promise<ConversionOverlay> {
-  const safePairs = safeIdentifier(pairsTable);
-  const safeUnresolved = safeIdentifier(unresolvedTable);
-  const stats = await selectRows(`
-    SELECT
-      COUNT(*)                       AS pair_count,
-      COUNT(DISTINCT source_id)      AS unique_sources,
-      COUNT(DISTINCT target_id)      AS unique_targets
-    FROM ${safePairs}
-  `);
-  const pairCount = Number(stats[0]?.['pair_count'] ?? 0);
-  const uniqueSources = Number(stats[0]?.['unique_sources'] ?? 0);
-  const uniqueTargets = Number(stats[0]?.['unique_targets'] ?? 0);
-  const unresolvedRows = await selectRows(
-    `SELECT COUNT(*) AS n FROM ${safeUnresolved}`,
-  );
-  const unresolvedCount = Number(unresolvedRows[0]?.['n'] ?? 0);
-  const expansionRatio = uniqueSources === 0 ? 0 : pairCount / uniqueSources;
-  return {
-    pairs_table: safePairs,
-    unresolved_table: safeUnresolved,
-    pair_count: pairCount,
-    unique_source_count: uniqueSources,
-    unique_target_count: uniqueTargets,
-    unresolved_count: unresolvedCount,
-    expansion_ratio: expansionRatio,
-  };
-}
-
-async function buildEnrichmentOverlay(
-  resultTable: string,
-  aggTable: string,
-  threshold: number,
-  topN: number,
-): Promise<EnrichmentOverlay> {
-  const safeAgg = safeIdentifier(aggTable);
-  const aggRows = await selectRows(`SELECT COUNT(*) AS n FROM ${safeAgg}`);
-  const aggRowCount = Number(aggRows[0]?.['n'] ?? 0);
-
-  const enriched = await selectRows(`
-    SELECT
-      COUNT(*)                              AS joined,
-      COUNT(*) FILTER (WHERE n_lit IS NOT NULL) AS enriched
-    FROM ${resultTable}
-  `);
-  const joined = Number(enriched[0]?.['joined'] ?? 0);
-  const enrichedRowCount = Number(enriched[0]?.['enriched'] ?? 0);
-  const enrichedRatio = joined === 0 ? 0 : enrichedRowCount / joined;
-
-  // The agg table's first column is the enrichment key (preserved from the
-  // CSV header by record_enrichment). Read it from information_schema so we
-  // do not need to be told.
-  const cols = await selectRows(`
-    SELECT column_name FROM information_schema.columns
-    WHERE table_name = ${sqlString(safeAgg)}
-    ORDER BY ordinal_position
-    LIMIT 1
-  `);
-  const keyCol = cols[0]?.['column_name'] as string | undefined;
-  let lowSupportCount = 0;
-  let lowSupportKeys: string[] = [];
-  if (keyCol) {
-    const safeKey = safeIdentifier(keyCol);
-    const allLow = await selectRows(`
-      SELECT ${safeKey} AS key, n_lit
-      FROM ${safeAgg}
-      WHERE n_lit IS NOT NULL AND n_lit < ${threshold}
-      ORDER BY n_lit ASC, ${safeKey} ASC
-    `);
-    lowSupportCount = allLow.length;
-    lowSupportKeys = allLow
-      .slice(0, topN)
-      .map((r) => String(r['key']));
-  }
-
-  return {
-    agg_table: safeAgg,
-    agg_row_count: aggRowCount,
-    joined_row_count: joined,
-    enriched_row_count: enrichedRowCount,
-    enriched_ratio: enrichedRatio,
-    low_support_threshold: threshold,
-    low_support_count: lowSupportCount,
-    low_support_keys: lowSupportKeys,
-  };
-}
-
-export function formatReport(report: SummaryReport): string {
-  const lines: string[] = [`table "${report.table}": ${report.rows} rows`];
-
-  for (const c of report.columns) {
-    if (report.rows === 0) {
-      lines.push(`  - ${c.name} (${c.data_type}): empty`);
-      continue;
-    }
-    const ratePct = (c.missing_rate * 100).toFixed(1);
-    let line = `  - ${c.name} (${c.data_type}): ${c.missing}/${report.rows} missing (${ratePct}%)`;
-    if (c.numeric) {
-      const n = c.numeric;
-      const med = n.median ?? '?';
-      const minV = n.min ?? '?';
-      const maxV = n.max ?? '?';
-      line += `; min=${minV} median=${med} max=${maxV}`;
-      if (n.outliers > 0) {
-        line += `; ${n.outliers} outlier(s) outside Tukey fences`;
-      }
-    }
-    lines.push(line);
-  }
-
-  if (report.resolution) {
-    const r = report.resolution;
-    lines.push('');
-    lines.push('resolution:');
-    lines.push(`  HIGH       : ${r.breakdown.HIGH}`);
-    lines.push(`  MEDIUM     : ${r.breakdown.MEDIUM}`);
-    lines.push(`  UNRESOLVED : ${r.breakdown.UNRESOLVED}`);
-    lines.push('');
-    lines.push('audit:');
-    lines.push(formatAudit(r.audit));
-  }
-
-  if (report.conversion) {
-    const c = report.conversion;
-    lines.push('');
-    lines.push('conversion:');
-    lines.push(`  pairs            : ${c.pair_count} (${c.pairs_table})`);
-    lines.push(`  unique sources   : ${c.unique_source_count}`);
-    lines.push(`  unique targets   : ${c.unique_target_count}`);
-    lines.push(
-      `  unresolved srcs  : ${c.unresolved_count} (${c.unresolved_table})`,
-    );
-    lines.push(
-      `  expansion ratio  : ${c.expansion_ratio.toFixed(2)}× (mean targets/source)`,
-    );
-  }
-
-  if (report.enrichment) {
-    const e = report.enrichment;
-    const pct = (e.enriched_ratio * 100).toFixed(1);
-    lines.push('');
-    lines.push('enrichment:');
-    lines.push(`  agg rows         : ${e.agg_row_count} (${e.agg_table})`);
-    lines.push(`  joined rows      : ${e.joined_row_count}`);
-    lines.push(`  enriched rows    : ${e.enriched_row_count} (${pct}%)`);
-    lines.push(
-      `  low-support keys : ${e.low_support_count} (n_lit < ${e.low_support_threshold})`,
-    );
-    if (e.low_support_keys.length > 0) {
-      const more =
-        e.low_support_count > e.low_support_keys.length
-          ? `, … (+${e.low_support_count - e.low_support_keys.length} more)`
-          : '';
-      lines.push(`    ${e.low_support_keys.join(', ')}${more}`);
-    }
-  }
-
-  return lines.join('\n');
-}
-
-const inputSchema = {
-  table_name: z.string().describe('DuckDB table to summarize.'),
-  low_support_threshold: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(
-      'For enrichment results: threshold under which n_lit triggers a ' +
-        'low-support warning (default 5).',
-    ),
-  top_n: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(
-      'How many problem keys to enumerate in the text report (default 10).',
-    ),
-};
-
-export function registerSummarize(server: McpServer): void {
-  server.registerTool(
-    'summarize',
-    {
-      title: 'Summarize a DuckDB table with quality audit',
-      description:
-        'Row count, per-column missing rate, and numeric min/median/max with ' +
-        'Tukey-fence outlier counts. Detects resolution / conversion / ' +
-        'enrichment artifacts produced by the other tools and overlays the ' +
-        'matching quality audit (resolution-class breakdown, expansion ratio, ' +
-        'enrichment rate, low-support keys).',
-      inputSchema,
-    },
-    async (args) => {
-      const sumArgs: SummarizeArgs = {
-        table_name: args.table_name,
-        ...(args.low_support_threshold !== undefined
-          ? { low_support_threshold: args.low_support_threshold }
-          : {}),
-        ...(args.top_n !== undefined ? { top_n: args.top_n } : {}),
-      };
-      const report = await summarizeTable(sumArgs);
-      return {
-        content: [{ type: 'text', text: formatReport(report) }],
-        structuredContent: {
-          table: report.table,
-          rows: report.rows,
-          columns: report.columns,
-          ...(report.resolution ? { resolution: report.resolution } : {}),
-          ...(report.conversion ? { conversion: report.conversion } : {}),
-          ...(report.enrichment ? { enrichment: report.enrichment } : {}),
-        },
-      };
-    },
-  );
+  out.push(tail);
+  return out.join('\n');
 }

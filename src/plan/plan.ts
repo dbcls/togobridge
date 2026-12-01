@@ -48,6 +48,8 @@ export interface PlanResult {
   n_rows: number;
   n_batches_sent: number;
   n_batches_failed: number;
+  /** Batches that succeeded with zero rows: possible silent failure (specs §9). */
+  n_batches_empty: number;
   unmatched_rows: number;
   finished_at: string;
 }
