@@ -234,5 +234,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   bundle entry with `use: resolve` (`recipes/compound_name.yaml`), binder
   `bif_or` with `normalize: lowercase`, expand join. Tests in
   `tests/compound.test.ts`; live check in `tests/fetch.live.test.ts`.
-- [ ] The remaining recipes.
+- [x] `chembl_ic50_by_target` (specs §5.3): bind `introduce` (VALUES on an
+  open variable), drift check on the published example (`check_query`),
+  `output.unit` (statistics in nM only). Tests in `tests/ic50.test.ts`.
+- [ ] `togovar_jp_frequency_clinical` (SPARQL step + REST step), then
+  `uniprot_reactome_pathways` if TogoMCP has a fitting example.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

@@ -247,7 +247,7 @@ Fit of current MIE examples (TogoMCP `dev`, 2026-11-26):
 | Step | Example | Fits batch form? | Work |
 |---|---|---|---|
 | compound name → ChEMBL ID | `chembl/molecule_name_resolve` | yes (`VALUES ?brand` + `bif:contains` OR) | none; use binder `bif_or` |
-| ChEMBL ID → IC50 vs. target | `chembl/target_activities` | partly: `VALUES ?target`, molecule not anchored, `LIMIT 50` | add example anchored on `VALUES ?molecule` plus target, units bound, no LIMIT |
+| ChEMBL ID → IC50 vs. target | `chembl/target_activities` | partly: `VALUES ?target`, molecule not anchored, `LIMIT 50` | done 2026-12-02 without changing TogoMCP: `introduce` `VALUES ?molecule`, `drop_limit`, target as a param, statistics in nM only (recipe_spec §2.2) |
 | UniProt → GO terms | `uniprot/go_label_pin` | no: subject is a fixed IRI | rewrite with `VALUES ?protein` (same verified result) |
 | UniProt → Reactome pathways | `reactome/protein_to_pathways` | partly: `VALUES ?targetAcc`, but returns COUNT | add a row-level variant (accession, pathway id, name) |
 | variant → ClinVar significance | `togovar/clinvar_significance` | no: fixed variant IRI | rewrite with `VALUES ?variant` |
@@ -270,6 +270,17 @@ The four recipes of 仕様書2.1.2: `chembl_ic50_by_target`,
 `uniprot_go_terms`, `uniprot_reactome_pathways`,
 `togovar_jp_frequency_clinical` (SPARQL step + REST step). Resolution and
 conversion (§5.4) are functions, not recipes (仕様書2.1.2).
+
+- **`chembl_ic50_by_target`** (implemented 2026-12-02): input a ChEMBL
+  molecule ID column (from the table or from `resolve:compound_name`),
+  required param `target` (a ChEMBL target ID that the user chooses, e.g.
+  found with TogoMCP `search_chembl_target`). Per molecule: n, median and
+  quartiles of IC50 in nM, `ic50_nM_n_other_units` (values in other units,
+  left out), and the molecule label. 200 molecules per batch (1.4 s against
+  EGFR). `summarize(compare={column, recipe})` then flags rows whose own
+  IC50 is 10-fold or more from the median (the user's column must be in
+  nM). A molecule with IC50 records but no values (e.g. "inactive") counts
+  as あり with n = 0.
 
 ### 5.4 Functions (not recipes)
 

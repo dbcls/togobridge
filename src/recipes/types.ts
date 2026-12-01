@@ -39,6 +39,12 @@ export interface RecipeBind {
   key_regex: string;
   kind?: BindKind;
   normalize?: BindNormalize;
+  /**
+   * The example neither fixes nor lists the variable (e.g. ?molecule in a
+   * per-target query): the build adds an empty `VALUES ?variable {}` block,
+   * which narrows the example to the batch.
+   */
+  introduce?: boolean;
 }
 
 /** What the run-time binder needs (bundle form). */
@@ -48,6 +54,7 @@ export interface StepBind {
   key_regex: string;
   kind?: BindKind;
   normalize?: BindNormalize;
+  introduce?: boolean;
 }
 
 export interface RecipeParam {
@@ -83,7 +90,7 @@ export interface RecipeSource {
   params?: RecipeParam[];
   steps: Array<SourceSparqlStep | SourceRestStep>;
   /** `aggregate` for recipes; `expand` (the kind of the first column, a new identifier) for resolutions. */
-  output: { aggregate?: Aggregate; expand?: ColumnKind; columns: Array<{ var: string; name: string; transform?: Transform }> };
+  output: { aggregate?: Aggregate; expand?: ColumnKind; unit?: OutputUnit; columns: Array<{ var: string; name: string; transform?: Transform }> };
   test_items: string[];
 }
 
@@ -99,12 +106,26 @@ export interface BundleSparqlStep {
   /** The batch query TogoBridge runs (after transforms), and its sha256. */
   query: string;
   query_sha256: string;
+  /**
+   * With `introduce`: the example as published (prefixes added), which the
+   * drift job runs against `example_verified` instead of `query`.
+   */
+  check_query?: string;
   bind: StepBind;
   params: Array<{ name: string; variable: string; term: string }>;
   batch_size: number;
 }
 
 export type OutputColumns = Array<{ var: string; name: string; transform: Transform }>;
+
+/**
+ * numeric_summary only: statistics use only the rows whose `var` equals
+ * `value` (e.g. nM); numeric rows in other units are counted, never mixed in.
+ */
+export interface OutputUnit {
+  var: string;
+  value: string;
+}
 
 export interface BundleRecipe {
   id: string;
@@ -116,7 +137,7 @@ export interface BundleRecipe {
   input: { kind: ColumnKind; pattern: string };
   params: Array<{ name: string; label_ja: string; pattern: string; default?: string }>;
   steps: Array<BundleSparqlStep | { type: 'rest'; operation: RestOperation }>;
-  output: { aggregate: Aggregate; columns: OutputColumns } | { expand: ColumnKind; columns: OutputColumns };
+  output: { aggregate: Aggregate; unit?: OutputUnit; columns: OutputColumns } | { expand: ColumnKind; columns: OutputColumns };
   test_items: string[];
   sha256: string;
 }

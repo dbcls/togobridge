@@ -62,3 +62,23 @@ describe.skipIf(!live)('compound names (live, ChEMBL on RDF Portal)', () => {
     expect(ids('notacompoundxyz')).toEqual([]);
   });
 });
+
+describe.skipIf(!live)('IC50 against a target (live, ChEMBL on RDF Portal)', () => {
+  it('runs chembl_ic50_by_target for ADRB2 with the target as a parameter', { timeout: 120_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const { aggregateRows } = await import('../src/join/aggregate.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('recipe:chembl_ic50_by_target', 'chembl', bundle)!;
+    if (op.output.mode !== 'aggregate') throw new Error('aggregate');
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    // Atenolol and propranolol (ADRB2 ligands), and caffeine.
+    const res = await runOperation({ op, steps: planSteps(op, { target: 'CHEMBL210' }), items: ['CHEMBL24', 'CHEMBL27', 'CHEMBL113'], storeRoot: root, client });
+    expect(res.state).toBe('done');
+    const rec = aggregateRows({ output: op.output }, res.results.get('CHEMBL24')!);
+    expect(rec['n']).toBeGreaterThan(0);
+    expect(rec['ic50_nM_median']).toBeGreaterThan(0);
+    expect(res.results.size).toBe(3);
+  });
+});

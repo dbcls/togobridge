@@ -1,0 +1,44 @@
+# TogoBridge recipe. Format: docs/recipe_spec.md
+recipe_spec: 1
+id: chembl_ic50_by_target
+version: 1
+title_ja: ChEMBL ID から標的に対する既知の IC50 を取得
+summary_ja: >-
+  各化合物について、指定した標的（ChEMBL の標的 ID）に対する IC50 の測定値を ChEMBL から集め、
+  nM の値だけで中央値と四分位を求めます。nM 以外の単位の値は換算せず、件数だけを別の列に示します。
+input:
+  kind: chembl
+  pattern: 'CHEMBL[0-9]{1,9}'
+params:
+  # The target is chosen by the user (e.g. found with TogoMCP's
+  # search_chembl_target); it replaces the example's VALUES ?target item.
+  - name: target
+    label_ja: 標的（ChEMBL の標的 ID、例 CHEMBL203）
+    pattern: 'CHEMBL[0-9]{1,9}'
+    bind: {variable: target, term: '<http://rdf.ebi.ac.uk/resource/chembl/target/{item}>'}
+steps:
+  - type: sparql
+    # TogoMCP chembl MIE, example target_activities, used as published: an
+    # empty VALUES ?molecule block is added (introduce) and filled with the
+    # batch, which narrows the example to these molecules; its LIMIT is
+    # dropped so that every measurement of a molecule counts.
+    source: {database: chembl, example: target_activities}
+    bind:
+      variable: molecule
+      introduce: true
+      term: '<http://rdf.ebi.ac.uk/resource/chembl/molecule/{item}>'
+      key_regex: 'http://rdf\.ebi\.ac\.uk/resource/chembl/molecule/(?<item>CHEMBL[0-9]+)'
+    edits: [drop_limit]
+    # 200 molecules against EGFR: 1.4 s, ~800 rows (2026-12-02).
+    batch_size: 200
+output:
+  aggregate: numeric_summary
+  # The example's own trap: "ALWAYS bind cco:standardUnits when comparing
+  # values". Only nM values enter the statistics (EGFR also has ug.mL-1,
+  # /uM and others, 2026-12-02).
+  unit: {var: units, value: nM}
+  columns:
+    - {var: value, name: ic50_nM}
+    - {var: moleculeLabel, name: chembl_label}
+# Measured against the example's own target (CHEMBL210, ADRB2) in the live check.
+test_items: [CHEMBL24, CHEMBL27]

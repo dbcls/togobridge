@@ -63,6 +63,22 @@ export function anchorToValues(query: string, anchor: string, variable: string):
   return ensureSelected(q, variable);
 }
 
+/**
+ * Add an empty `VALUES ?variable {}` block for a variable the example uses
+ * but neither fixes nor lists; binding the batch then narrows the example to
+ * those items (a subset of its rows). The variable must already occur in the
+ * WHERE clause, and must not have a VALUES block.
+ */
+export function introduceValues(query: string, variable: string): string {
+  if (/\bGROUP\s+BY\b/i.test(query)) throw new RecipeError('cannot batch an aggregate query (GROUP BY)');
+  if (new RegExp(`VALUES\\s+\\?${variable}\\b`).test(query)) throw new RecipeError(`?${variable} already has a VALUES block`);
+  const where = /\bWHERE\s*\{/i.exec(query);
+  if (!where) throw new RecipeError('no WHERE { in the example');
+  const at = where.index + where[0].length;
+  if (!new RegExp(`\\?${variable}\\b`).test(query.slice(at))) throw new RecipeError(`?${variable} does not occur in the example`);
+  return ensureSelected(`${query.slice(0, at)}\n  VALUES ?${variable} { }${query.slice(at)}`, variable);
+}
+
 export function ensureSelected(query: string, variable: string): string {
   const sel = /\bSELECT\s+(DISTINCT\s+|REDUCED\s+)?/i.exec(query);
   if (!sel) throw new RecipeError('not a SELECT query');
@@ -134,16 +150,18 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
   const keyRe = new RegExp(`^(?:${b.key_regex})$`);
   if (!/\(\?<item>/.test(b.key_regex)) throw new RecipeError(`${where}: key_regex needs a named group (?<item>…)`);
 
-  let q = b.anchor ? anchorToValues(original, b.anchor, b.variable) : ensureSelected(original, b.variable);
+  if (b.introduce && (b.anchor || b.kind === 'bif_or')) throw new RecipeError(`${where}: introduce excludes anchor and bif_or`);
+  let q = b.anchor ? anchorToValues(original, b.anchor, b.variable) : b.introduce ? introduceValues(original, b.variable) : ensureSelected(original, b.variable);
   for (const e of step.edits ?? []) if (e === 'drop_limit') q = dropLimit(q);
   for (const p of r.params ?? []) valuesItems(q, p.bind.variable);
 
   // Round trip: the example's own anchor, mapped through key_regex and re-bound
-  // with term, gives the same IRI; the drift job then checks it live.
+  // with term, gives the same IRI; the drift job then checks it live. An
+  // introduced variable has no items of its own: the test items are used.
   const pfx = new Map([...prefixes(text), ...prefixes(original)]);
   let own: string[];
   try {
-    own = valuesItems(q, b.variable).map((t) => expand(t, pfx));
+    own = b.introduce ? [] : valuesItems(q, b.variable).map((t) => expand(t, pfx));
   } catch (e) {
     throw new RecipeError(`${where}: ${(e as Error).message}`);
   }
@@ -168,14 +186,24 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
     if (b.normalize !== 'lowercase') throw new RecipeError(`${where}: unknown bind.normalize ${b.normalize}`);
     bind.normalize = b.normalize;
   }
-  const rebound = bindItems(q, bind, ownItems, r.input.pattern);
-  const again = valuesItems(rebound, b.variable).map((t) => expand(t, pfx));
-  if (JSON.stringify(again) !== JSON.stringify(own)) throw new RecipeError(`${where}: round trip ${own} ≠ ${again}`);
-  if (bind.kind === 'bif_or' && rebound !== q) throw new RecipeError(`${where}: bif_or round trip changed the query`);
+  if (!b.introduce) {
+    const rebound = bindItems(q, bind, ownItems, r.input.pattern);
+    const again = valuesItems(rebound, b.variable).map((t) => expand(t, pfx));
+    if (JSON.stringify(again) !== JSON.stringify(own)) throw new RecipeError(`${where}: round trip ${own} ≠ ${again}`);
+    if (bind.kind === 'bif_or' && rebound !== q) throw new RecipeError(`${where}: bif_or round trip changed the query`);
+  }
+  if (b.introduce) {
+    bind.introduce = true;
+    // Each test item, written with term, must map back to itself through key_regex.
+    const terms = valuesItems(bindItems(q, bind, r.test_items, r.input.pattern), b.variable).map((t) => expand(t, pfx));
+    const back = terms.map((t) => keyRe.exec(t.replace(/^<(.*)>$/s, '$1').replace(/^"(.*)"$/s, '$1'))?.groups?.['item']);
+    const want = [...new Set(r.test_items.map((t) => normalizeItem(b.normalize, t)))];
+    if (JSON.stringify(back) !== JSON.stringify(want)) throw new RecipeError(`${where}: key_regex does not map the test items back (${back})`);
+  }
 
   const projection = (q.split(/\bWHERE\b/i)[0] ?? '');
-  for (const c of r.output.columns) {
-    if (!new RegExp(`\\?${c.var}\\b`).test(projection)) throw new RecipeError(`${where}: ?${c.var} is not selected`);
+  for (const v of [...r.output.columns.map((c) => c.var), ...(r.output.unit ? [r.output.unit.var] : [])]) {
+    if (!new RegExp(`\\?${v}\\b`).test(projection)) throw new RecipeError(`${where}: ?${v} is not selected`);
   }
 
   let endpoint = ex.endpoint_url?.trim();
@@ -184,6 +212,7 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
   if (!endpoint) throw new RecipeError(`${where}: no endpoint for ${db}`);
 
   const query = withPrefixes(q, text);
+  const check = b.introduce ? { check_query: withPrefixes(original, text) } : {};
   return {
     type: 'sparql',
     database: db,
@@ -193,6 +222,7 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
     example_verified: pickVerified(ex.verified),
     query,
     query_sha256: sha256(query),
+    ...check,
     bind,
     params: (r.params ?? []).map((p) => ({ name: p.name, variable: p.bind.variable, term: p.bind.term })),
     batch_size: step.batch_size ?? 200,
@@ -222,6 +252,7 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
   const use = r.use ?? 'recipe';
   if (use === 'recipe') {
     if (!['list', 'numeric_summary', 'first'].includes(r.output?.aggregate ?? '') || r.output.expand !== undefined) throw new RecipeError(`${where}: bad output.aggregate`);
+    if (r.output.unit && (r.output.aggregate !== 'numeric_summary' || !r.output.unit.var || !r.output.unit.value)) throw new RecipeError(`${where}: output.unit needs numeric_summary, var and value`);
   } else if (use === 'resolve') {
     // A resolution adds a new identifier column (its first output column).
     if (r.output?.aggregate !== undefined || !(r.output?.expand && r.output.expand in KIND_LABEL_JA)) throw new RecipeError(`${where}: a resolution needs output.expand (a column kind)`);
@@ -253,7 +284,10 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
       return o;
     }),
     steps,
-    output: use === 'resolve' ? { expand: r.output.expand as ColumnKind, columns } : { aggregate: r.output.aggregate!, columns },
+    output:
+      use === 'resolve'
+        ? { expand: r.output.expand as ColumnKind, columns }
+        : { aggregate: r.output.aggregate!, ...(r.output.unit ? { unit: { var: r.output.unit.var, value: r.output.unit.value } } : {}), columns },
     test_items: r.test_items,
   };
   return { ...entry, sha256: sha256(JSON.stringify(entry)) };

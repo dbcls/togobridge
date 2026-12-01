@@ -3,6 +3,7 @@
 // For every SPARQL step:
 //   1. the batch query with the MIE example's own anchor (as built) must
 //      reproduce the example's verified: result (transform preserved meaning);
+//      for a step with an introduced VALUES block, the example as published;
 //   2. bound to the recipe's test_items, every item must return >= 1 row.
 // Network failures (5xx, timeouts) are NET-FAIL and do not count as failures.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -37,7 +38,9 @@ for (const r of bundle.recipes) {
     if (s.type !== 'sparql') continue;
     const label = `${r.id} step ${i}`;
     try {
-      const own = await run(s.endpoint, s.query);
+      // With an introduced VALUES block the batch query has no items of its
+      // own; the example as published is checked instead (check_query).
+      const own = await run(s.endpoint, s.check_query ?? s.query);
       const ok1 = verifiedOk(s.example_verified, own.length);
       const bound = bindItems(s.query, s.bind, r.test_items, r.input.pattern);
       const rows = await run(s.endpoint, bound);

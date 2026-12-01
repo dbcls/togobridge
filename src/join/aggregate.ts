@@ -11,11 +11,14 @@
  *   numeric_summary  the first output column parsed as a number: n, median,
  *                    q25, q75 (linear interpolation, like DuckDB's
  *                    quantile_cont); the other output columns as distinct
- *                    sorted lists (units, for example).
+ *                    sorted lists (units, for example). With `unit`, only
+ *                    rows in that unit count (n and the statistics), and
+ *                    `<first>_n_other_units` counts numeric rows in other
+ *                    units (left out, never converted).
  *   first            the first row (in result order).
  */
 
-import type { Aggregate, OutputColumns, Transform } from '../recipes/types.js';
+import type { Aggregate, OutputColumns, OutputUnit, Transform } from '../recipes/types.js';
 import type { Row } from '../fetch/cache.js';
 
 export type AggValue = string | number | null;
@@ -46,7 +49,7 @@ export function applyTransform(t: Transform, v: string): string {
 /** Columns that aggregation adds for a recipe (count first). */
 /** Only the recipe's output section is used (operations pass theirs). */
 export interface HasOutput {
-  output: { aggregate: Aggregate; columns: OutputColumns };
+  output: { aggregate: Aggregate; unit?: OutputUnit; columns: OutputColumns };
 }
 
 export function aggColumns(recipe: HasOutput): AggColumn[] {
@@ -60,6 +63,7 @@ export function aggColumns(recipe: HasOutput): AggColumn[] {
       { name: `${first.name}_median`, type: 'number' },
       { name: `${first.name}_q25`, type: 'number' },
       { name: `${first.name}_q75`, type: 'number' },
+      ...(recipe.output.unit ? [{ name: `${first.name}_n_other_units`, type: 'number' as const }] : []),
       ...rest.map((c) => ({ name: c.name, type: 'text' as const })),
     ];
   }
@@ -105,15 +109,18 @@ export function aggregateRows(recipe: HasOutput, rows: readonly Row[]): Record<s
     }
     case 'numeric_summary': {
       const first = cols[0];
-      const nums = rows
-        .map((r) => (first ? Number(cell(r, 0)) : NaN))
-        .filter((x) => Number.isFinite(x))
-        .sort((a, b) => a - b);
+      const unit = recipe.output.unit;
+      // An empty string is not a number here (Number('') would be 0).
+      const num = (r: Row) => (first && cell(r, 0).trim() !== '' ? Number(cell(r, 0)) : NaN);
+      const numeric = rows.filter((r) => Number.isFinite(num(r)));
+      const inUnit = unit ? numeric.filter((r) => r[unit.var] === unit.value) : numeric;
+      const nums = inUnit.map(num).sort((a, b) => a - b);
       out['n'] = nums.length;
       if (first) {
         out[`${first.name}_median`] = quantile(nums, 0.5);
         out[`${first.name}_q25`] = quantile(nums, 0.25);
         out[`${first.name}_q75`] = quantile(nums, 0.75);
+        if (unit) out[`${first.name}_n_other_units`] = numeric.length - inUnit.length;
       }
       cols.slice(1).forEach((c, j) => {
         const vals = distinctSorted(rows.map((r) => cell(r, j + 1)));

@@ -151,7 +151,7 @@ export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides =
     output:
       'expand' in r.output
         ? { mode: 'expand', kind: r.output.expand, columns: r.output.columns }
-        : { mode: 'aggregate', aggregate: r.output.aggregate, columns: r.output.columns },
+        : { mode: 'aggregate', aggregate: r.output.aggregate, ...(r.output.unit ? { unit: r.output.unit } : {}), columns: r.output.columns },
     togomcp_ref: bundle.togomcp_ref,
   };
 }
