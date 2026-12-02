@@ -9,6 +9,7 @@ import { readManifest, sendableColumns, writeManifest } from '../src/table/manif
 import { formatTables, listTables } from '../src/tools/list_work.js';
 import { IngestError } from '../src/table/ingest.js';
 import { MODEL_RESULT_MAX_BYTES } from '../src/tools/result.js';
+import { withoutPlanIds } from './leak.js';
 
 const ws = mkdtempSync(join(tmpdir(), 'togobridge-open-'));
 const data = mkdtempSync(join(tmpdir(), 'togobridge-open-data-'));
@@ -26,7 +27,7 @@ beforeAll(() => {
 });
 
 function assertNoValues(text: string): void {
-  for (const v of [...MARK_NAMES, ...MARK_VALUES, 'P00533', 'PL-1']) expect(text).not.toContain(v);
+  for (const v of [...MARK_NAMES, ...MARK_VALUES, 'P00533', 'PL-1']) expect(withoutPlanIds(text)).not.toContain(v);
   expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
 }
 
@@ -79,8 +80,8 @@ describe('open_table', () => {
     expect(other_sheets).toEqual(['notes']);
     expect(manifest.columns.map((c) => [c.name, c.role])).toEqual([['gene_symbol', 'name'], ['log2FC', 'measurement']]);
     const text = summarizeOpen(manifest, other_sheets);
-    expect(text).not.toContain('EGFR');
-    expect(text).not.toContain('zqmark-note');
+    expect(withoutPlanIds(text)).not.toContain('EGFR');
+    expect(withoutPlanIds(text)).not.toContain('zqmark-note');
   });
 
   it('rejects unsupported files with a Japanese message', async () => {

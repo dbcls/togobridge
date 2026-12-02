@@ -17,6 +17,7 @@ import { readManifest, writeManifest } from '../src/table/manifest.js';
 import { readPlan } from '../src/plan/plan.js';
 import { readSendLog } from '../src/plan/sendlog.js';
 import { MODEL_RESULT_MAX_BYTES } from '../src/tools/result.js';
+import { withoutPlanIds } from './leak.js';
 
 const ws = mkdtempSync(join(tmpdir(), 'togobridge-plan-'));
 const data = mkdtempSync(join(tmpdir(), 'togobridge-plan-data-'));
@@ -84,7 +85,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 }
 
 function assertNoValues(text: string): void {
-  for (const m of MARKERS) expect(text).not.toContain(m);
+  for (const m of MARKERS) expect(withoutPlanIds(text)).not.toContain(m);
   expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
 }
 
@@ -124,6 +125,9 @@ describe('plans', () => {
     const planned = await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' });
     expect(planned.r.isError).toBeFalsy();
     assertNoValues(planned.text);
+    // The leak checks' plan-ID pattern matches the IDs the server issues.
+    expect(planned.text).toMatch(/送信計画 p\d/);
+    expect(withoutPlanIds(planned.text)).not.toMatch(/送信計画 p\d/);
     expect(planned.text).toContain('送る項目 30件');
     expect(planned.text).toContain('送らない 1件');
     expect(hits).toBe(0);

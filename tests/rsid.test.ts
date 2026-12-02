@@ -14,6 +14,7 @@ import { registerAllTools } from '../src/tools/index.js';
 import { openTable } from '../src/table/open.js';
 import { readManifest, writeManifest } from '../src/table/manifest.js';
 import { MODEL_RESULT_MAX_BYTES } from '../src/tools/result.js';
+import { withoutPlanIds } from './leak.js';
 import { applyTransform } from '../src/join/aggregate.js';
 import { bindItems, fullMatch, GRCH38_VARIANT_PATTERN, valuesItems } from '../src/recipes/bind.js';
 import { resolveRecipe, RecipeError, type MieSource } from '../src/recipes/build.js';
@@ -168,7 +169,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 }
 
 function assertNoValues(text: string): void {
-  for (const v of ['rs671', 'rs334', 'RS334', '111803962', '5227002', 'missense', 'Pathogenic', 'GRCh38#']) expect(text).not.toContain(v);
+  for (const v of ['rs671', 'rs334', 'RS334', '111803962', '5227002', 'missense', 'Pathogenic', 'GRCh38#']) expect(withoutPlanIds(text)).not.toContain(v);
   expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
 }
 

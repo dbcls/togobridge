@@ -14,6 +14,7 @@ import { registerAllTools } from '../src/tools/index.js';
 import { openTable } from '../src/table/open.js';
 import { readManifest, writeManifest } from '../src/table/manifest.js';
 import { MODEL_RESULT_MAX_BYTES } from '../src/tools/result.js';
+import { withoutPlanIds } from './leak.js';
 import { aggColumns, aggregateRows, type HasOutput } from '../src/join/aggregate.js';
 import { bindItems, valuesItems } from '../src/recipes/bind.js';
 import { introduceValues, resolveRecipe, RecipeError, type MieSource } from '../src/recipes/build.js';
@@ -229,7 +230,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 
 function assertNoValues(text: string): void {
   // Quartiles of the user's own column are statistics the model may see.
-  for (const v of ['CHEMBL25', 'CHEMBL941', 'CHEMBL1642', 'CHEMBL999', 'label-']) expect(text).not.toContain(v);
+  for (const v of ['CHEMBL25', 'CHEMBL941', 'CHEMBL1642', 'CHEMBL999', 'label-']) expect(withoutPlanIds(text)).not.toContain(v);
   expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
 }
 
