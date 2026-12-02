@@ -242,7 +242,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   (`src/fetch/togovar.ts`), every item to both steps (`step_mode: all`),
   later-step columns, normalize `grch38_variant` (hco local IDs), REST
   check in `check-recipes.mjs`. Tests in `tests/togovar.test.ts`.
-- [ ] rsID → variant resolution (`togovar/rsid_consequence`); gene-list
-  summary for example 3 (specs §5.4); `uniprot_reactome_pathways` if
-  TogoMCP has a fitting example.
+- [x] rsID → variant: resolution `resolve:rsid` (`recipes/rsid.yaml`,
+  `togovar/rsid_consequence`), transform `hco_variant`. Tests in
+  `tests/rsid.test.ts` (rsIDs → variants → TogoVar recipe).
+- [ ] Gene-list summary for example 3 (specs §5.4);
+  `uniprot_reactome_pathways` if TogoMCP has a fitting example.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

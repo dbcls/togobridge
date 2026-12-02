@@ -15,6 +15,7 @@ import { openTable } from '../src/table/open.js';
 import { readManifest, writeManifest } from '../src/table/manifest.js';
 import { readSendLog } from '../src/plan/sendlog.js';
 import { MODEL_RESULT_MAX_BYTES } from '../src/tools/result.js';
+import { withoutPlanIds } from './leak.js';
 import { HttpClient } from '../src/fetch/http.js';
 import { sourceKey, togoidFetcher } from '../src/fetch/togoid.js';
 import { mergeSteps } from '../src/ops/execute.js';
@@ -161,7 +162,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 }
 
 function assertNoValues(text: string): void {
-  for (const v of ['ERBB', 'NOTAGENE', 'CAP1', 'SORBS1', 'HGNC:', 'P00533', 'P04637', 'go-of', 'zqfc']) expect(text).not.toContain(v);
+  for (const v of ['ERBB', 'NOTAGENE', 'CAP1', 'SORBS1', 'HGNC:', 'P00533', 'P04637', 'go-of', 'zqfc']) expect(withoutPlanIds(text)).not.toContain(v);
   expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
 }
 

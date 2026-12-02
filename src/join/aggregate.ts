@@ -54,6 +54,10 @@ export function applyTransform(t: Transform, v: string): string {
       const m = /^http:\/\/purl\.obolibrary\.org\/obo\/([A-Za-z]+)_(.+)$/.exec(v);
       return m ? `${m[1]}:${m[2]}` : v;
     }
+    case 'hco_variant': {
+      const m = /^http:\/\/identifiers\.org\/hco\/([0-9]{1,2}|X|Y|MT)\/GRCh38#([0-9]+)-([ACGTN]+)-([ACGTN]+)$/.exec(v);
+      return m ? `${m[1]}-${m[2]}-${m[3]}-${m[4]}` : v;
+    }
   }
 }
 

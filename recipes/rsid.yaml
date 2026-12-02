@@ -1,0 +1,33 @@
+# TogoBridge resolution (built and checked like a recipe). Format: docs/recipe_spec.md
+recipe_spec: 1
+id: rsid
+use: resolve
+version: 1
+title_ja: dbSNP の rs 番号から変異（GRCh38）へ（TogoVar）
+summary_ja: >-
+  rs 番号（例 rs671）を TogoVar で GRCh38 の変異（例 12-111803962-G-A）に変換し、最も重い影響
+  （SO の用語）を添えます。1つの rs 番号が複数の変異（複数アレルの部位）に当たる場合は、行を増やしてすべて残します。
+  新しい変異の列は togovar_jp_frequency_clinical に使えます。
+input:
+  kind: dbsnp
+  pattern: '[Rr][Ss][1-9][0-9]{0,11}'
+steps:
+  - type: sparql
+    # TogoMCP togovar MIE, example rsid_consequence: its fixed dbSNP IRI
+    # (rs671) becomes VALUES ?rs. dbSNP IRIs are lower case (rs671).
+    # 179 rsIDs: 0.27 s, 192 rows (2026-12-02).
+    source: {database: togovar, example: rsid_consequence}
+    bind:
+      variable: rs
+      anchor: '<http://identifiers.org/dbsnp/rs671>'
+      normalize: lowercase
+      term: '<http://identifiers.org/dbsnp/{item}>'
+      key_regex: 'http://identifiers\.org/dbsnp/(?<item>rs[0-9]+)'
+    batch_size: 200
+output:
+  expand: grch38_variant
+  columns:
+    - {var: variant, name: grch38_variant, transform: hco_variant}
+    - {var: soLabel, name: most_severe_consequence}
+# GJB2 c.235delC (a deletion) and V37I; not TogoMCP benchmark subjects.
+test_items: [rs80338943, RS72474224]

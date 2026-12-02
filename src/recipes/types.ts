@@ -9,7 +9,13 @@ import type { ColumnKind } from '../table/classify.js';
 export const RECIPE_SPEC = 1;
 export const BUNDLE_SPEC = 1;
 
-export type Transform = 'none' | 'local_name' | 'obo_curie';
+/**
+ * How a result value is written: as is, the IRI's last segment, an OBO IRI
+ * as a CURIE (GO:0005515), or a TogoVar variant IRI as chr-pos-ref-alt
+ * (http://identifiers.org/hco/12/GRCh38#111803962-G-A → 12-111803962-G-A).
+ */
+export type Transform = 'none' | 'local_name' | 'obo_curie' | 'hco_variant';
+export const TRANSFORMS: readonly Transform[] = ['none', 'local_name', 'obo_curie', 'hco_variant'];
 export type Aggregate = 'list' | 'numeric_summary' | 'first';
 export type RestOperation = 'togovar_frequency';
 export type QueryEdit = 'drop_limit';

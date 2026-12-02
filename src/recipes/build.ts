@@ -16,6 +16,7 @@ import { BindError, bifItems, bindItems, fullMatch, normalizeItem, valuesItems }
 import {
   BUNDLE_SPEC,
   RECIPE_SPEC,
+  TRANSFORMS,
   type Bundle,
   type BundleRecipe,
   type BundleSparqlStep,
@@ -264,6 +265,7 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
   if (!r.steps?.length || r.steps[0]?.type !== 'sparql') throw new RecipeError(`${where}: the first step must be a SPARQL step`);
   if (use === 'resolve' && r.steps.length > 1) throw new RecipeError(`${where}: a resolution has one step`);
   for (const c of r.output.columns) {
+    if (c.transform !== undefined && !TRANSFORMS.includes(c.transform)) throw new RecipeError(`${where}: column ${c.name}: unknown transform ${c.transform}`);
     const i = c.step ?? 0;
     const st = r.steps[i];
     if (!Number.isInteger(i) || !st) throw new RecipeError(`${where}: column ${c.name}: no step ${i}`);

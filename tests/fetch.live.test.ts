@@ -97,7 +97,8 @@ describe.skipIf(!live)('variants (live, TogoVar SPARQL and REST)', () => {
     // an ALDH2 intron variant with frequencies but no ClinVar record.
     const items = ['13-20189346-AG-A', 'chr13:20189346:AG>A', '12-111766887-A-T'];
     const res = await runOperation({ op, steps: planSteps(op, {}), items, storeRoot: root, client });
-    expect(res.state).toBe('done');
+    // On failure, say how each batch ended (the TogoVar endpoint sits behind Cloudflare).
+    expect(res.state, JSON.stringify(res.steps.flatMap((s) => s.batches).map((b) => [b.status, b.error_kind, b.http_status, b.attempts]))).toBe('done');
     const del = aggregateRows({ output: op.output }, res.results.get('chr13:20189346:AG>A')!);
     expect(String(del['clinvar_significance'])).toMatch(/athogenic/);
     expect(del['tommo_af']).toBeGreaterThan(0);
@@ -107,5 +108,22 @@ describe.skipIf(!live)('variants (live, TogoVar SPARQL and REST)', () => {
     // Its one row comes from the REST step (gnomAD exomes only, 2026-12-02).
     expect(res.results.get('12-111766887-A-T')).toHaveLength(1);
     expect(res.results.get('12-111766887-A-T')![0]!['gnomad_exomes_af']).toBeDefined();
+  });
+});
+
+describe.skipIf(!live)('rsIDs (live, TogoVar SPARQL)', () => {
+  it('resolves rsIDs to GRCh38 variants, both alleles of a multi-allelic site', { timeout: 120_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const { applyTransform } = await import('../src/join/aggregate.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('resolve:rsid', 'dbsnp', bundle)!;
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const res = await runOperation({ op, steps: planSteps(op, {}), items: ['RS80338943', 'rs334'], storeRoot: root, client });
+    expect(res.state, JSON.stringify(res.steps.flatMap((s) => s.batches).map((b) => [b.status, b.error_kind, b.http_status, b.attempts]))).toBe('done');
+    const v = (it: string) => [...new Set(res.results.get(it)!.map((r) => applyTransform('hco_variant', r['variant']!)))].sort();
+    expect(v('RS80338943')).toEqual(['13-20189346-AG-A']);
+    expect(v('rs334')).toEqual(['11-5227002-T-A', '11-5227002-T-G']);
   });
 });

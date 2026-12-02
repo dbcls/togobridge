@@ -54,7 +54,7 @@ output:
   # unit: {var: units, value: nM}   # numeric_summary only (§2.2)
   # expand: chembl             # resolutions only, instead of aggregate (§2.1)
   columns:
-    - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie
+    - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie | hco_variant
     - {var: label, name: go_label}
     # - {var: tommo_af, name: tommo_af, step: 1, type: number}   # a later step's column (§2.3)
 test_items: [P01308, P69905]   # not benchmark subjects; each must return ≥ 1 row
@@ -134,6 +134,12 @@ output:
   Position and alleles are VCF style (an indel keeps its anchor base), as
   in the IRI and in the REST API; other notations (HGVS, `-` for an empty
   allele, rsIDs) do not match the input pattern and are never sent.
+- `transform: hco_variant` writes a TogoVar variant IRI as
+  `chr-pos-ref-alt` (`…/hco/12/GRCh38#111803962-G-A` → `12-111803962-G-A`),
+  the form the recipe's input pattern accepts. The resolution `rsid`
+  (`recipes/rsid.yaml`, `resolve:rsid`, TogoMCP example
+  `togovar/rsid_consequence`) uses it, so its new column can be the input
+  of `togovar_jp_frequency_clinical`. The build refuses unknown transforms.
 - The binder refuses an item that would leave its term (`>`, `<`, `"`,
   space and the like in an IRI; a quote in a literal), whatever the input
   pattern allows. (A `#` inside an IRI in a `VALUES` block is not a
