@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
 
+import { TOGOVAR_API, TOGOVAR_FIELD_RE, TOGOVAR_MAX_BATCH } from '../fetch/togovar.js';
 import { KIND_LABEL_JA, type ColumnKind } from '../table/classify.js';
 import { BindError, bifItems, bindItems, fullMatch, normalizeItem, valuesItems } from './bind.js';
 import {
@@ -136,7 +137,7 @@ interface MieExample {
   endpoint_name?: string;
 }
 
-function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): BundleSparqlStep {
+function resolveStep(r: RecipeSource, step: SourceSparqlStep, index: number, src: MieSource): BundleSparqlStep {
   const where = `recipe ${r.id}`;
   const db = step.source.database;
   const text = src.mie.get(db);
@@ -183,7 +184,7 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
     bind.kind = b.kind;
   }
   if (b.normalize) {
-    if (b.normalize !== 'lowercase') throw new RecipeError(`${where}: unknown bind.normalize ${b.normalize}`);
+    if (b.normalize !== 'lowercase' && b.normalize !== 'grch38_variant') throw new RecipeError(`${where}: unknown bind.normalize ${b.normalize}`);
     bind.normalize = b.normalize;
   }
   if (!b.introduce) {
@@ -202,7 +203,8 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, src: MieSource): B
   }
 
   const projection = (q.split(/\bWHERE\b/i)[0] ?? '');
-  for (const v of [...r.output.columns.map((c) => c.var), ...(r.output.unit ? [r.output.unit.var] : [])]) {
+  const mine = r.output.columns.filter((c) => (c.step ?? 0) === index).map((c) => c.var);
+  for (const v of [...mine, ...(index === 0 && r.output.unit ? [r.output.unit.var] : [])]) {
     if (!new RegExp(`\\?${v}\\b`).test(projection)) throw new RecipeError(`${where}: ?${v} is not selected`);
   }
 
@@ -257,20 +259,43 @@ export function resolveRecipe(r: RecipeSource, src: MieSource): BundleRecipe {
     // A resolution adds a new identifier column (its first output column).
     if (r.output?.aggregate !== undefined || !(r.output?.expand && r.output.expand in KIND_LABEL_JA)) throw new RecipeError(`${where}: a resolution needs output.expand (a column kind)`);
   } else throw new RecipeError(`${where}: bad use`);
-  const steps: BundleRecipe['steps'] = r.steps.map((s) => {
+  // Steps after the first run on every item too (unlike the fallback steps
+  // of functions); their columns name them with `step` (recipe_spec §2.3).
+  if (!r.steps?.length || r.steps[0]?.type !== 'sparql') throw new RecipeError(`${where}: the first step must be a SPARQL step`);
+  if (use === 'resolve' && r.steps.length > 1) throw new RecipeError(`${where}: a resolution has one step`);
+  for (const c of r.output.columns) {
+    const i = c.step ?? 0;
+    const st = r.steps[i];
+    if (!Number.isInteger(i) || !st) throw new RecipeError(`${where}: column ${c.name}: no step ${i}`);
+    if (c.type !== undefined && (c.type !== 'number' || i === 0)) throw new RecipeError(`${where}: column ${c.name}: type number is for columns of a later step`);
+    if (st.type === 'rest' && !TOGOVAR_FIELD_RE.test(c.var)) throw new RecipeError(`${where}: column ${c.name}: togovar_frequency has no field ${c.var}`);
+  }
+  for (const i of r.steps.keys()) {
+    if (i > 0 && !r.output.columns.some((c) => c.step === i)) throw new RecipeError(`${where}: step ${i} has no output column`);
+  }
+  const steps: BundleRecipe['steps'] = r.steps.map((s, i) => {
     if (s.type === 'rest') {
       if (s.operation !== 'togovar_frequency') throw new RecipeError(`${where}: unknown rest operation`);
-      return { type: 'rest' as const, operation: s.operation };
+      if (r.input.kind !== 'grch38_variant') throw new RecipeError(`${where}: togovar_frequency needs input.kind grch38_variant`);
+      const batch = s.batch_size ?? 100;
+      if (!Number.isInteger(batch) || batch < 1 || batch > TOGOVAR_MAX_BATCH) throw new RecipeError(`${where}: bad batch_size`);
+      return { type: 'rest' as const, operation: s.operation, endpoint: TOGOVAR_API, batch_size: batch };
     }
     try {
-      return resolveStep(r, s, src);
+      return resolveStep(r, s, i, src);
     } catch (e) {
       if (e instanceof RecipeError) throw e;
       if (e instanceof BindError) throw new RecipeError(`${where}: ${e.message}`);
       throw e;
     }
   });
-  const columns = r.output.columns.map((c) => ({ var: c.var, name: c.name, transform: c.transform ?? 'none' }));
+  const columns = r.output.columns.map((c) => ({
+    var: c.var,
+    name: c.name,
+    transform: c.transform ?? 'none',
+    ...(c.step ? { step: c.step } : {}),
+    ...(c.type ? { type: c.type } : {}),
+  }));
   const entry: Omit<BundleRecipe, 'sha256'> = {
     id: r.id,
     ...(use === 'resolve' ? { use: 'resolve' as const } : {}),

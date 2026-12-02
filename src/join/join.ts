@@ -214,7 +214,7 @@ export function buildResult(con: Connection, table: string, plans: readonly Plan
       if (v.length === 0 || isMissing(v)) status = ITEM_STATUS.empty;
       else if (!fullMatch(op.input.pattern, v)) status = ITEM_STATUS.rejected;
       else {
-        const rows = mergeSteps(perStep, v);
+        const rows = mergeSteps(perStep, v, op.step_mode);
         if (rows === undefined) status = ITEM_STATUS.pending;
         else ({ status, recs } = itemRows(op, rows));
       }

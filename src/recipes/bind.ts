@@ -25,15 +25,18 @@ export function fullMatch(pattern: string, s: string): boolean {
 export function valuesItems(query: string, variable: string): string[] {
   const blocks = [...query.matchAll(blockRe(variable))];
   if (blocks.length !== 1) throw new BindError(`expected one VALUES ?${variable} block, found ${blocks.length}`);
-  const body = (blocks[0]?.[1] ?? '').replace(/#[^\n]*/g, '');
+  // Strip comments, but not a '#' inside an IRI (hco/12/GRCh38#111803962-G-A) or a string.
+  const body = (blocks[0]?.[1] ?? '').replace(/<[^>]*>|"(?:[^"\\]|\\.)*"|#[^\n]*/g, (m) => (m.startsWith('#') ? '' : m));
   return body.match(/<[^>]*>|"(?:[^"\\]|\\.)*"(?:\^\^\S+|@[\w-]+)?|\S+/g) ?? [];
 }
 
 export function bindValues(query: string, variable: string, term: string, items: readonly string[], pattern: string): string {
   if (!term.includes('{item}')) throw new BindError('term must contain {item}');
   if (items.length === 0) throw new BindError('no items');
+  // An item must stay inside the term: no '>' etc. in an IRI, no quote in a literal.
+  const unsafe = term.trimStart().startsWith('<') ? /[<>"{}|^`\\\s]/ : /["'\\\n\r]/;
   for (const it of items) {
-    if (!fullMatch(pattern, it)) throw new BindError('item does not match the input pattern');
+    if (!fullMatch(pattern, it) || unsafe.test(it)) throw new BindError('item does not match the input pattern');
   }
   const rendered = items.map((it) => term.split('{item}').join(it)).join(' ');
   let n = 0;
@@ -53,9 +56,38 @@ export function partitionItems(items: readonly string[], pattern: string): { ok:
   return { ok, rejected };
 }
 
+/**
+ * A GRCh38 variant as written in tables: optional `chr`, chromosome, then
+ * position, reference and alternate allele (VCF style, anchor base kept for
+ * indels) separated by `-`, `:` or `_` (`>` or `/` also before the
+ * alternate), or the hco local ID itself. Other notations (HGVS, `-` for
+ * an empty allele) do not match and are never sent.
+ */
+export const GRCH38_VARIANT_PATTERN =
+  '(?:[Cc][Hh][Rr])?(?:[1-9]|1[0-9]|2[0-2]|[XYxy]|[Mm][Tt]?)(?:[-:_]|/GRCh38#)[1-9][0-9]{0,8}[-:_][ACGTNacgtn]{1,1000}[-:_>/][ACGTNacgtn]{1,1000}';
+
+const VARIANT_RE = /^(?:chr)?([0-9]+|[XY]|MT?)(?:[-:_]|\/GRCh38#)([0-9]+)[-:_]([ACGTN]+)[-:_>/]([ACGTN]+)$/i;
+
+/** The parts of a GRCh38 variant (chromosome M becomes MT); undefined if it is not one. */
+export function parseVariant(item: string): { chr: string; pos: string; ref: string; alt: string } | undefined {
+  const m = VARIANT_RE.exec(item.trim());
+  if (!m) return undefined;
+  const chr = m[1]!.toUpperCase();
+  return { chr: chr === 'M' ? 'MT' : chr, pos: m[2]!, ref: m[3]!.toUpperCase(), alt: m[4]!.toUpperCase() };
+}
+
 /** An item as sent and as matched against result keys. */
 export function normalizeItem(n: BindNormalize | undefined, item: string): string {
-  return n === 'lowercase' ? item.toLowerCase() : item;
+  switch (n) {
+    case 'lowercase':
+      return item.toLowerCase();
+    case 'grch38_variant': {
+      const v = parseVariant(item);
+      return v ? `${v.chr}/GRCh38#${v.pos}-${v.ref}-${v.alt}` : item;
+    }
+    default:
+      return item;
+  }
 }
 
 const BIF_RE = /bif:contains\s+"([^"\\]*)"/g;

@@ -7,10 +7,11 @@
  * are not recipes).
  */
 
-import type { Aggregate, BundleSparqlStep, OutputUnit, Transform } from '../recipes/types.js';
+import type { Aggregate, BundleSparqlStep, OutputColumn, OutputUnit } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
 
 export type OpKind = 'recipe' | 'convert' | 'resolve';
+export type StepMode = 'fallback' | 'all';
 
 export interface TogoidStep {
   type: 'togoid';
@@ -31,14 +32,17 @@ export interface HgncStep {
   batch_size: 1;
 }
 
-export type OpStep = (BundleSparqlStep & { type: 'sparql' }) | TogoidStep | HgncStep;
-
-/** One output column: the result-row field it comes from. */
-export interface OutColumn {
-  var: string;
-  name: string;
-  transform: Transform;
+/** TogoVar REST frequencies for GRCh38 variants (src/fetch/togovar.ts). */
+export interface TogovarStep {
+  type: 'togovar_frequency';
+  endpoint: string;
+  batch_size: number;
 }
+
+export type OpStep = (BundleSparqlStep & { type: 'sparql' }) | TogoidStep | HgncStep | TogovarStep;
+
+/** One output column: the result-row field it comes from (and, for recipes, its step). */
+export type OutColumn = OutputColumn;
 
 export type OpOutput =
   | { mode: 'aggregate'; aggregate: Aggregate; unit?: OutputUnit; columns: OutColumn[] }
@@ -62,10 +66,14 @@ export interface Operation {
   input: { kind: ColumnKind; pattern: string };
   params: Array<{ name: string; label_ja: string; pattern: string; default?: string }>;
   /**
-   * Steps run in order. Step 0 gets every item; a later step gets only the
-   * items for which all earlier steps returned no rows (fallback).
+   * Steps run in order. Step 0 gets every item. With `step_mode` `fallback`
+   * (the default; functions) a later step gets only the items for which all
+   * earlier steps returned no rows; with `all` (recipes with several steps)
+   * every step gets every item and the output columns say which step they
+   * read.
    */
   steps: OpStep[];
+  step_mode?: StepMode;
   output: OpOutput;
   /** TogoMCP ref the recipe's query came from (recipes only). */
   togomcp_ref?: string;

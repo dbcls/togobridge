@@ -250,7 +250,7 @@ Fit of current MIE examples (TogoMCP `dev`, 2026-11-26):
 | ChEMBL ID → IC50 vs. target | `chembl/target_activities` | partly: `VALUES ?target`, molecule not anchored, `LIMIT 50` | done 2026-12-02 without changing TogoMCP: `introduce` `VALUES ?molecule`, `drop_limit`, target as a param, statistics in nM only (recipe_spec §2.2) |
 | UniProt → GO terms | `uniprot/go_label_pin` | no: subject is a fixed IRI | rewrite with `VALUES ?protein` (same verified result) |
 | UniProt → Reactome pathways | `reactome/protein_to_pathways` | partly: `VALUES ?targetAcc`, but returns COUNT | add a row-level variant (accession, pathway id, name) |
-| variant → ClinVar significance | `togovar/clinvar_significance` | no: fixed variant IRI | rewrite with `VALUES ?variant` |
+| variant → ClinVar significance | `togovar/clinvar_significance` | no: fixed variant IRI | done 2026-12-02: anchor → `VALUES ?variant`, items as hco local IDs (recipe_spec §2.3) |
 | gene → variants | `togovar/gene_variants` | to check (gene-anchored) | rewrite with `VALUES` if needed |
 | TogoVar frequencies | none | not in SPARQL | REST step of the TogoVar recipe |
 
@@ -271,6 +271,16 @@ The four recipes of 仕様書2.1.2: `chembl_ic50_by_target`,
 `togovar_jp_frequency_clinical` (SPARQL step + REST step). Resolution and
 conversion (§5.4) are functions, not recipes (仕様書2.1.2).
 
+- **`togovar_jp_frequency_clinical`** (implemented 2026-12-02, variant
+  list only): input a GRCh38 variant column (`12-111803962-G-A`,
+  `chr12:111803962:G>A` and similar, VCF position and alleles). Step 0
+  (SPARQL, TogoVar endpoint, `togovar/clinvar_significance`): ClinVar
+  germline classification, review status, NCBI Gene and VariationID, as
+  lists. Step 1 (REST `togovar_frequency`): allele frequencies of ToMMo,
+  GEM-J, JGA-WES, NCBN and gnomAD genomes, as numbers, and dbSNP IDs. Both
+  steps get every variant (100 per batch; 0.24 s and 1.0 s). A variant
+  with frequencies but no ClinVar record is あり with n = 0. Which panels
+  count as Japanese is to be confirmed with DBCLS.
 - **`chembl_ic50_by_target`** (implemented 2026-12-02): input a ChEMBL
   molecule ID column (from the table or from `resolve:compound_name`),
   required param `target` (a ChEMBL target ID that the user chooses, e.g.
@@ -313,14 +323,19 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
     (unresolved). A previous-symbol hit wins over an alias hit.
   - Cached per symbol like other fetches. Unit-tested with captured
     responses; one opt-in live test.
-- **TogoVar frequencies** (the REST step of `togovar_jp_frequency_clinical`):
-  TogoVar REST (`https://grch38.togovar.org/api`, as wrapped by TogoMCP's
-  `togovar_search_variant`). Port the two quirks
-  TogoMCP handles: `Accept: application/json` (else 501) and dataset given
-  as `{"name": ...}` (a bare string 500s).
+- **TogoVar frequencies** (the REST step of `togovar_jp_frequency_clinical`,
+  `src/fetch/togovar.ts`): `POST https://grch38.togovar.org/api/search/variant?stat=0`
+  with `Accept: application/json` (else 501), one exact `variant`
+  clause per item (chromosome, VCF position, reference, alternate) joined
+  with `or` (a single item is sent bare: `or` needs two). Checked
+  2026-12-02: the deletion `1-17023993-CCA-C` matches as written; 100
+  variants take 1.0 s and return one row each. A dataset in a frequency
+  *filter* is `{"name": ...}` (a bare string 500s); this step does not
+  filter on frequency.
 - **Example 3 input forms** (proposal, to settle under 仕様書2.1.1 with
   DBCLS and trial users):
-  - *Variant list*: accept rsID and GRCh38 `chr-pos-ref-alt` only. Other
+  - *Variant list* (GRCh38 form implemented 2026-12-02; rsID → variant
+    is a later resolution from `togovar/rsid_consequence`): accept rsID and GRCh38 `chr-pos-ref-alt` only. Other
     notations (HGVS etc.) are reported as unresolved. Variant IRIs follow
     the MIE pattern `hco/{chr}/GRCh38#{pos_vcf}-{ref_vcf}-{alt_vcf}`, so the
     `chr-pos-ref-alt` form must be normalized to VCF positions first
@@ -431,8 +446,9 @@ values rejected by the input pattern, batches of the first step) and
   earlier steps returned no rows (gene symbols: TogoID, then HGNC REST).
   The view lists every item and says that the second step sends only the
   ones the first did not convert.
-- Recipes with a REST step (`togovar_jp_frequency_clinical`) cannot be
-  planned yet.
+- A recipe with several steps (`togovar_jp_frequency_clinical`) sends
+  every item to every step (`step_mode: all`); the view lists both
+  destinations and counts the batches of both.
 
 ### 6.2 Confirmation with MCP Apps (decided 2026-11-27)
 

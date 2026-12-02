@@ -16,6 +16,12 @@
  *                    `<first>_n_other_units` counts numeric rows in other
  *                    units (left out, never converted).
  *   first            the first row (in result order).
+ *
+ * The aggregate reads the rows of step 0. In a recipe with several steps
+ * (src/ops/execute.ts, `all` mode) rows of step i > 0 carry STEP_FIELD, and
+ * a column with `step: i` takes the first such row (a REST step returns at
+ * most one row per item); `type: number` makes it a number. `n` counts
+ * step 0 only.
  */
 
 import type { Aggregate, OutputColumns, OutputUnit, Transform } from '../recipes/types.js';
@@ -30,6 +36,11 @@ export interface AggColumn {
 }
 
 export const LIST_SEP = '; ';
+
+/** Row field that says which step a row came from (absent means step 0). */
+export const STEP_FIELD = '_step';
+
+const stepOf = (r: Row) => Number(r[STEP_FIELD] ?? 0);
 
 export function applyTransform(t: Transform, v: string): string {
   switch (t) {
@@ -53,11 +64,14 @@ export interface HasOutput {
 }
 
 export function aggColumns(recipe: HasOutput): AggColumn[] {
-  const cols = recipe.output.columns;
+  const cols = recipe.output.columns.filter((c) => !c.step);
+  const later = recipe.output.columns
+    .filter((c) => c.step)
+    .map((c) => ({ name: c.name, type: c.type === 'number' ? ('number' as const) : ('text' as const) }));
   const agg: Aggregate = recipe.output.aggregate;
   if (agg === 'numeric_summary') {
     const [first, ...rest] = cols;
-    if (!first) return [{ name: 'n', type: 'number' }];
+    if (!first) return [{ name: 'n', type: 'number' }, ...later];
     return [
       { name: 'n', type: 'number' },
       { name: `${first.name}_median`, type: 'number' },
@@ -65,9 +79,10 @@ export function aggColumns(recipe: HasOutput): AggColumn[] {
       { name: `${first.name}_q75`, type: 'number' },
       ...(recipe.output.unit ? [{ name: `${first.name}_n_other_units`, type: 'number' as const }] : []),
       ...rest.map((c) => ({ name: c.name, type: 'text' as const })),
+      ...later,
     ];
   }
-  return [{ name: 'n', type: 'number' }, ...cols.map((c) => ({ name: c.name, type: 'text' as const }))];
+  return [{ name: 'n', type: 'number' }, ...cols.map((c) => ({ name: c.name, type: 'text' as const })), ...later];
 }
 
 export function quantile(sorted: readonly number[], q: number): number | null {
@@ -87,8 +102,20 @@ function distinctSorted(values: Iterable<string>): string[] {
 }
 
 /** One record (column name → value) for an item's result rows. */
-export function aggregateRows(recipe: HasOutput, rows: readonly Row[]): Record<string, AggValue> {
-  const cols = recipe.output.columns;
+export function aggregateRows(recipe: HasOutput, allRows: readonly Row[]): Record<string, AggValue> {
+  const out = aggregateStep0(recipe, allRows.filter((r) => stepOf(r) === 0));
+  for (const c of recipe.output.columns) {
+    if (!c.step) continue;
+    const r = allRows.find((x) => stepOf(x) === c.step);
+    const v = r?.[c.var];
+    const t = v === undefined || v === '' ? null : applyTransform(c.transform, v);
+    out[c.name] = c.type === 'number' ? (t !== null && t.trim() !== '' && Number.isFinite(Number(t)) ? Number(t) : null) : t;
+  }
+  return out;
+}
+
+function aggregateStep0(recipe: HasOutput, rows: readonly Row[]): Record<string, AggValue> {
+  const cols = recipe.output.columns.filter((c) => !c.step);
   const cell = (r: Row, i: number) => {
     const c = cols[i]!;
     const v = r[c.var];

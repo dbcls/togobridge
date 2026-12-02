@@ -1,9 +1,12 @@
 /**
  * Run an operation's steps over items (src/ops/types.ts). Step 0 gets every
- * item; step i > 0 gets only the items for which steps 0..i-1 returned no
- * rows (a fallback such as HGNC REST after TogoID). An item's rows are those
- * of the first step that returned any. The join (src/join/join.ts) merges
- * cached step results with the same rule (`mergeSteps`).
+ * item. In `fallback` mode step i > 0 gets only the items for which steps
+ * 0..i-1 returned no rows (HGNC REST after TogoID), and an item's rows are
+ * those of the first step that returned any. In `all` mode (a recipe with a
+ * SPARQL step and a REST step) every step gets every item, and an item's
+ * rows are all steps' rows, each tagged with its step (STEP_FIELD). The join
+ * (src/join/join.ts) merges cached step results with the same rule
+ * (`mergeSteps`).
  */
 
 import { createHash } from 'node:crypto';
@@ -14,7 +17,9 @@ import { hgncFetcher } from '../fetch/hgnc.js';
 import type { HttpClient } from '../fetch/http.js';
 import { paramQuery, sparqlFetcher } from '../fetch/sparql.js';
 import { togoidFetcher } from '../fetch/togoid.js';
-import type { Operation, OpStep } from './types.js';
+import { togovarFetcher } from '../fetch/togovar.js';
+import { STEP_FIELD } from '../join/aggregate.js';
+import type { Operation, OpStep, StepMode } from './types.js';
 
 /** What a plan records per step (the confirmed destination and form). */
 export interface PlanStep {
@@ -72,6 +77,17 @@ export function planSteps(op: Operation, params: Readonly<Record<string, string>
           label_ja: i > 0 ? '前の段で変換できなかった記号だけを HGNC に問い合わせ（以前の記号、別名）' : 'HGNC に問い合わせ（以前の記号、別名）',
         };
       }
+      case 'togovar_frequency': {
+        const q = sha('togovar:search/variant:frequencies');
+        return {
+          type: 'togovar_frequency',
+          endpoint: s.endpoint,
+          cache_key: cacheKey(op.id, op.version, q, { step: String(i) }),
+          batch_size: s.batch_size,
+          query_sha256: q,
+          label_ja: 'TogoVar API で集団ごとのアレル頻度を取得（すべての変異）',
+        };
+      }
     }
   });
 }
@@ -86,11 +102,22 @@ export function makeFetcher(op: Operation, i: number, ps: PlanStep, client: Http
       return togoidFetcher(client, { ...s, endpoint: ps.endpoint }, ps.cache_key);
     case 'hgnc_symbol':
       return hgncFetcher(client, { ...s, endpoint: ps.endpoint }, ps.cache_key);
+    case 'togovar_frequency':
+      return togovarFetcher(client, { endpoint: ps.endpoint, batch_size: ps.batch_size }, ps.cache_key);
   }
 }
 
 /** Rows of an item from per-step results; undefined while it is pending. */
-export function mergeSteps(perStep: ReadonlyArray<ReadonlyMap<string, Row[]>>, item: string): Row[] | undefined {
+export function mergeSteps(perStep: ReadonlyArray<ReadonlyMap<string, Row[]>>, item: string, mode: StepMode = 'fallback'): Row[] | undefined {
+  if (mode === 'all') {
+    const out: Row[] = [];
+    for (const [i, m] of perStep.entries()) {
+      const rows = m.get(item);
+      if (rows === undefined) return undefined;
+      for (const r of rows) out.push(i === 0 ? r : { ...r, [STEP_FIELD]: String(i) });
+    }
+    return out;
+  }
   for (const m of perStep) {
     const rows = m.get(item);
     if (rows === undefined) return undefined; // not fetched at this step yet
@@ -135,13 +162,13 @@ export async function runOperation(input: OpRunInput): Promise<OpRunResult> {
     });
     stepResults.push(res);
     perStep.push(res.results);
-    // The next step gets the items this step answered with no rows.
-    items = items.filter((it) => res.results.get(it)?.length === 0);
+    // Fallback: the next step gets the items this step answered with no rows.
+    if (input.op.step_mode !== 'all') items = items.filter((it) => res.results.get(it)?.length === 0);
   }
   const results = new Map<string, Row[]>();
   const pending: string[] = [];
   for (const it of input.items) {
-    const rows = mergeSteps(perStep, it);
+    const rows = mergeSteps(perStep, it, input.op.step_mode);
     if (rows === undefined) pending.push(it);
     else results.set(it, rows);
   }

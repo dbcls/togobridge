@@ -17,8 +17,8 @@
  * uniprot, ensembl_gene, hgnc, ncbigene converts directly; hgnc_symbol
  * converts only to hgnc; chembl_compound ↔ pubchem_compound.
  *
- * Endpoints can be overridden with `endpoint_overrides` keys `togoid` and
- * `hgnc` (local mirrors, tests), like SPARQL databases.
+ * Endpoints can be overridden with `endpoint_overrides` keys `togoid`,
+ * `hgnc` and `togovar_api` (local mirrors, tests), like SPARQL databases.
  */
 
 import { createHash } from 'node:crypto';
@@ -144,10 +144,11 @@ export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides =
     summary_ja: r.summary_ja,
     input: r.input,
     params: r.params,
-    steps: r.steps.map((s) => {
-      if (s.type !== 'sparql') throw new Error(`recipe ${r.id}: step type ${s.type} is not supported yet`);
+    steps: r.steps.map((s): OpStep => {
+      if (s.type === 'rest') return { type: 'togovar_frequency', endpoint: overrides['togovar_api'] ?? s.endpoint, batch_size: s.batch_size };
       return { ...s, endpoint: overrides[s.database] ?? s.endpoint };
     }),
+    ...(r.steps.length > 1 ? { step_mode: 'all' as const } : {}),
     output:
       'expand' in r.output
         ? { mode: 'expand', kind: r.output.expand, columns: r.output.columns }
@@ -157,7 +158,7 @@ export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides =
 }
 
 export function recipeRunnable(r: BundleRecipe): boolean {
-  return r.steps.length > 0 && r.steps.every((s) => s.type === 'sparql');
+  return r.steps.length > 0 && r.steps.every((s) => s.type === 'sparql' || (s.type === 'rest' && s.operation === 'togovar_frequency'));
 }
 
 /** A runnable bundle entry by operation id: `resolve:<id>` for resolutions, the bare id for recipes. */

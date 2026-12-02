@@ -82,3 +82,30 @@ describe.skipIf(!live)('IC50 against a target (live, ChEMBL on RDF Portal)', () 
     expect(res.results.size).toBe(3);
   });
 });
+
+describe.skipIf(!live)('variants (live, TogoVar SPARQL and REST)', () => {
+  it('runs togovar_jp_frequency_clinical: ClinVar significance and Japanese frequencies', { timeout: 120_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const { aggregateRows } = await import('../src/join/aggregate.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('recipe:togovar_jp_frequency_clinical', 'grch38_variant', bundle)!;
+    if (op.output.mode !== 'aggregate') throw new Error('aggregate');
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    // GJB2 c.235delC (deletion, VCF form), the same in another notation, and
+    // an ALDH2 intron variant with frequencies but no ClinVar record.
+    const items = ['13-20189346-AG-A', 'chr13:20189346:AG>A', '12-111766887-A-T'];
+    const res = await runOperation({ op, steps: planSteps(op, {}), items, storeRoot: root, client });
+    expect(res.state).toBe('done');
+    const del = aggregateRows({ output: op.output }, res.results.get('chr13:20189346:AG>A')!);
+    expect(String(del['clinvar_significance'])).toMatch(/athogenic/);
+    expect(del['tommo_af']).toBeGreaterThan(0);
+    expect(del['dbsnp']).toBe('rs80338943');
+    const intron = aggregateRows({ output: op.output }, res.results.get('12-111766887-A-T')!);
+    expect(intron['n']).toBe(0);
+    // Its one row comes from the REST step (gnomAD exomes only, 2026-12-02).
+    expect(res.results.get('12-111766887-A-T')).toHaveLength(1);
+    expect(res.results.get('12-111766887-A-T')![0]!['gnomad_exomes_af']).toBeDefined();
+  });
+});

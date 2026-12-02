@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { BindError, bindValues, partitionItems, valuesItems } from '../src/recipes/bind.js';
+import { BindError, bindItems, bindValues, normalizeItem, partitionItems, valuesItems } from '../src/recipes/bind.js';
 import { anchorToValues, dropLimit, ensureSelected, RecipeError } from '../src/recipes/build.js';
 import type { Bundle } from '../src/recipes/types.js';
 
@@ -81,8 +81,9 @@ describe('recipes/bundle.json', () => {
       for (const s of r.steps) {
         if (s.type !== 'sparql') continue;
         expect(s.endpoint).toMatch(/^https:\/\//);
-        const q = bindValues(s.query, s.bind.variable, s.bind.term, r.test_items, r.input.pattern);
-        expect(valuesItems(q, s.bind.variable)).toHaveLength(r.test_items.length);
+        // As at run time: normalized, distinct items.
+        const q = bindItems(s.query, s.bind, r.test_items, r.input.pattern);
+        expect(valuesItems(q, s.bind.variable)).toHaveLength(new Set(r.test_items.map((t) => normalizeItem(s.bind.normalize, t))).size);
       }
     }
   });
