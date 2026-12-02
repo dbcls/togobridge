@@ -50,6 +50,7 @@ steps:
   #   operation: togovar_frequency
 output:
   aggregate: list              # list | numeric_summary | first
+  # unit: {var: units, value: nM}   # numeric_summary only (§2.2)
   # expand: chembl             # resolutions only, instead of aggregate (§2.1)
   columns:
     - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie
@@ -90,6 +91,23 @@ output:
   normal form. The table keeps its own spelling. The example's own items
   must already be in normal form.
 
+### 2.2 Open variables and units (`chembl_ic50_by_target`)
+
+- `bind.introduce: true`: the example uses the variable but neither fixes
+  nor lists it (TogoMCP `chembl/target_activities` lists the target and
+  leaves `?molecule` open). The build adds an empty `VALUES ?variable {}`
+  after the first `WHERE {` and selects the variable. Binding the batch then
+  narrows the example to those items: a subset of its rows, not a new
+  query. The variable must occur in the WHERE clause (`?molecule` does not
+  match `?moleculeLabel`) and must not have a `VALUES` block. Not with
+  `anchor` or `bif_or`.
+- `output.unit: {var, value}` (`numeric_summary` only): the statistics use
+  only rows whose `var` is exactly `value`. Numeric rows in other units are
+  counted in `<first column>_n_other_units` and never converted. ChEMBL has
+  `ug.mL-1`, `/uM` and others next to `nM` for one target (EGFR,
+  2026-12-02), and the example's own trap says to bind units when comparing
+  values. An empty value is not a number (it used to count as 0).
+
 ## 3. Build (example → batch query)
 
 `scripts/build-recipes.mjs` reads the MIE files and `endpoints.csv` of
@@ -101,19 +119,22 @@ SPARQL step:
    longer token such as `uniprot:P01308-2`) with `?variable`, inserts
    `VALUES ?variable { <anchor> }` after the first `WHERE {`, and adds the
    variable to the SELECT list. Aggregate queries (`GROUP BY`) are refused.
-   Without `anchor`, the example must already have one `VALUES ?variable {}`,
+   With `introduce`: an empty `VALUES ?variable {}` is added (§2.2).
+   Otherwise the example must already have one `VALUES ?variable {}`,
    and the variable is added to the SELECT list if missing;
 3. applies `edits` (`drop_limit`);
 4. checks the round trip (the example's own anchor, through `key_regex` and
-   `term`, gives the same IRI or literal; for `bif_or`, the same query), that
-   every output `var` is selected, and that every param has its `VALUES` block;
+   `term`, gives the same IRI or literal; for `bif_or`, the same query; with
+   `introduce`, each test item maps back to itself), that every output `var`
+   and the unit `var` are selected, and that every param has its `VALUES` block;
 5. prepends PREFIXes the MIE file declares elsewhere; resolves the endpoint
    like TogoMCP's `run_sparql` (`endpoint_url` > `endpoint_name` > the
    database's row in `endpoints.csv`).
 
 `bundle.json` records `togomcp_ref`, and per step `example_sha256` (the
 example as published), `example_verified` (its checkable `verified:` keys),
-`query` and `query_sha256`; each recipe has a `sha256` over its entry. The
+`query` and `query_sha256` (with `introduce` also `check_query`, the example
+as published with PREFIXes); each recipe has a `sha256` over its entry. The
 send log records `id`, `version`, `sha256` and `query_sha256` with every send
 (仕様書2.2（８）).
 
@@ -139,7 +160,10 @@ Batches of `batch_size`.
 - Weekly `recipes-drift.yml`: rebuild against TogoMCP `main`, then
   `check-recipes.mjs`: the batch query with the example's own anchor must
   reproduce the example's `verified:` result (the transform kept the
-  meaning), and every test item must return rows. A failure opens or updates
+  meaning; with `introduce`, `check_query` is run instead, since the
+  transform only narrows it), and every test item must return rows. Params
+  keep the example's own values in this check (e.g. target CHEMBL210), so
+  test items are chosen to have rows for them. A failure opens or updates
   one issue in this repository. Bumping `TOGOMCP_REF` runs the same checks.
 
 ## 6. Correspondence with SPARQList and Tabulae (仕様書2.1.2)

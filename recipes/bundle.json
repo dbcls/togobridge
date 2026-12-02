@@ -3,6 +3,76 @@
   "togomcp_ref": "v2.35.0",
   "recipes": [
     {
+      "id": "chembl_ic50_by_target",
+      "version": 1,
+      "title_ja": "ChEMBL ID から標的に対する既知の IC50 を取得",
+      "summary_ja": "各化合物について、指定した標的（ChEMBL の標的 ID）に対する IC50 の測定値を ChEMBL から集め、 nM の値だけで中央値と四分位を求めます。nM 以外の単位の値は換算せず、件数だけを別の列に示します。",
+      "input": {
+        "kind": "chembl",
+        "pattern": "CHEMBL[0-9]{1,9}"
+      },
+      "params": [
+        {
+          "name": "target",
+          "label_ja": "標的（ChEMBL の標的 ID、例 CHEMBL203）",
+          "pattern": "CHEMBL[0-9]{1,9}"
+        }
+      ],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "chembl",
+          "example": "target_activities",
+          "endpoint": "https://rdfportal.org/ebi/sparql",
+          "example_sha256": "d83497c993aae18ea8e0f32895a443d59a52edbfa5e34c96724cab95bab49a7e",
+          "example_verified": {
+            "min_rows": 50
+          },
+          "query": "PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX cco: <http://rdf.ebi.ac.uk/terms/chembl#>\nSELECT ?molecule ?moleculeLabel ?value ?units\nFROM <http://rdf.ebi.ac.uk/dataset/chembl>\nWHERE {\n  VALUES ?molecule { }\n  VALUES ?target { <http://rdf.ebi.ac.uk/resource/chembl/target/CHEMBL210> }\n  ?activity a cco:Activity ;\n            cco:standardType \"IC50\" ;                 # controlled vocab: IC50, Ki, Kd, EC50, …\n            cco:hasMolecule ?molecule ;\n            cco:hasAssay/cco:hasTarget ?target .\n  ?molecule rdfs:label ?moleculeLabel .\n  OPTIONAL { ?activity cco:standardValue ?value }\n  OPTIONAL { ?activity cco:standardUnits ?units }\n}\n",
+          "query_sha256": "231b1d44605384df31c98e6009ecdb7f7ec424dff28dd134ae020224cd1a2cfa",
+          "check_query": "PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX cco: <http://rdf.ebi.ac.uk/terms/chembl#>\nSELECT ?molecule ?moleculeLabel ?value ?units\nFROM <http://rdf.ebi.ac.uk/dataset/chembl>\nWHERE {\n  VALUES ?target { <http://rdf.ebi.ac.uk/resource/chembl/target/CHEMBL210> }\n  ?activity a cco:Activity ;\n            cco:standardType \"IC50\" ;                 # controlled vocab: IC50, Ki, Kd, EC50, …\n            cco:hasMolecule ?molecule ;\n            cco:hasAssay/cco:hasTarget ?target .\n  ?molecule rdfs:label ?moleculeLabel .\n  OPTIONAL { ?activity cco:standardValue ?value }\n  OPTIONAL { ?activity cco:standardUnits ?units }\n}\nLIMIT 50\n",
+          "bind": {
+            "variable": "molecule",
+            "term": "<http://rdf.ebi.ac.uk/resource/chembl/molecule/{item}>",
+            "key_regex": "http://rdf\\.ebi\\.ac\\.uk/resource/chembl/molecule/(?<item>CHEMBL[0-9]+)",
+            "introduce": true
+          },
+          "params": [
+            {
+              "name": "target",
+              "variable": "target",
+              "term": "<http://rdf.ebi.ac.uk/resource/chembl/target/{item}>"
+            }
+          ],
+          "batch_size": 200
+        }
+      ],
+      "output": {
+        "aggregate": "numeric_summary",
+        "unit": {
+          "var": "units",
+          "value": "nM"
+        },
+        "columns": [
+          {
+            "var": "value",
+            "name": "ic50_nM",
+            "transform": "none"
+          },
+          {
+            "var": "moleculeLabel",
+            "name": "chembl_label",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "CHEMBL24",
+        "CHEMBL27"
+      ],
+      "sha256": "6619386d42c86388ac2c8128fdd6c609af60bbcf07776b95b55bd2664b663366"
+    },
+    {
       "id": "compound_name",
       "use": "resolve",
       "version": 1,

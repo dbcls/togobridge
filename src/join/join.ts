@@ -126,7 +126,7 @@ function columnsOf(con: Connection, table: string): string[] {
 /** Output columns an operation adds (count column first). */
 function opColumns(op: Operation): Array<{ agg: string; type: 'text' | 'number' }> {
   if (op.output.mode === 'aggregate') {
-    return aggColumns({ output: { aggregate: op.output.aggregate, columns: op.output.columns } }).map((c) => ({ agg: c.name, type: c.type }));
+    return aggColumns({ output: op.output }).map((c) => ({ agg: c.name, type: c.type }));
   }
   return [{ agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'text' as const })), { agg: 'candidates', type: 'text' as const }];
 }
@@ -134,7 +134,7 @@ function opColumns(op: Operation): Array<{ agg: string; type: 'text' | 'number' 
 /** Per-item output rows (`seq` orders the rows of one item). */
 function itemRows(op: Operation, rows: Row[]): { status: ItemStatus; recs: Array<Record<string, AggValue>> } {
   if (op.output.mode === 'aggregate') {
-    const rec = aggregateRows({ output: { aggregate: op.output.aggregate, columns: op.output.columns } }, rows);
+    const rec = aggregateRows({ output: op.output }, rows);
     return { status: rows.length > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
   }
   const cols = op.output.columns;

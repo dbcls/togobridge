@@ -7,7 +7,7 @@
  * are not recipes).
  */
 
-import type { Aggregate, BundleSparqlStep, Transform } from '../recipes/types.js';
+import type { Aggregate, BundleSparqlStep, OutputUnit, Transform } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
 
 export type OpKind = 'recipe' | 'convert' | 'resolve';
@@ -41,7 +41,7 @@ export interface OutColumn {
 }
 
 export type OpOutput =
-  | { mode: 'aggregate'; aggregate: Aggregate; columns: OutColumn[] }
+  | { mode: 'aggregate'; aggregate: Aggregate; unit?: OutputUnit; columns: OutColumn[] }
   /**
    * One output row per distinct result (1:N preserved). The first column is
    * the new identifier, of `kind`, and can be the source of a later plan.
