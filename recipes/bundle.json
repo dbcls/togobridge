@@ -1,6 +1,6 @@
 {
   "bundle_spec": 1,
-  "togomcp_ref": "v2.35.0",
+  "togomcp_ref": "v2.36.0",
   "recipes": [
     {
       "id": "chembl_ic50_by_target",
@@ -348,6 +348,58 @@
         "P69905"
       ],
       "sha256": "07bc736b23b7bcd0afe7b4df88ddac87d490b8e0a13bac6577865aadf770d0a4"
+    },
+    {
+      "id": "uniprot_reactome_pathways",
+      "version": 1,
+      "title_ja": "UniProt ID から Reactome のパスウェイを取得",
+      "summary_ja": "各タンパク質が反応に直接関わるヒトの Reactome パスウェイ（安定 ID R-HSA-… と名称）を取得します。 複合体やタンパク質グループの一員としての関与、アイソフォームも含めます。上位のパスウェイ（例 Signaling Pathways）は含めません。",
+      "input": {
+        "kind": "uniprot",
+        "pattern": "[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "reactome",
+          "example": "protein_pathway_list",
+          "endpoint": "https://rdfportal.org/ebi/sparql",
+          "example_sha256": "5bb70818212a855eba4540e37a8dfabf54ec834461bc9824bfe857212b905833",
+          "example_verified": {
+            "row_count": 11
+          },
+          "query": "PREFIX bp: <http://www.biopax.org/release/biopax-level3.owl#>\nPREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\nSELECT DISTINCT ?targetAcc ?stId ?pathway ?pathwayName\nFROM <http://rdf.ebi.ac.uk/dataset/reactome>\nWHERE {\n  VALUES ?targetAcc { \"O75116\"^^xsd:string }\n  VALUES ?xrefDb   { \"UniProt\"^^xsd:string \"UniProt Isoform\"^^xsd:string }\n  { ?protein a bp:Protein ; bp:entityReference/bp:xref ?protXref . }\n  UNION\n  { ?protein a bp:Protein ; bp:xref ?protXref . }\n  ?protXref a bp:UnificationXref ; bp:db ?xrefDb ; bp:id ?xrefId .\n  FILTER(?xrefId = ?targetAcc || STRSTARTS(STR(?xrefId), CONCAT(STR(?targetAcc), \"-\")))\n  ?pathway a bp:Pathway ; bp:displayName ?pathwayName ;\n           bp:organism/bp:name \"Homo sapiens\"^^xsd:string ;\n           bp:pathwayComponent ?reaction ;                            # NO + — the pathway that holds the reaction itself\n           bp:xref [ bp:db \"Reactome\"^^xsd:string ; bp:id ?stId ] .   # stable R-HSA-… ID, exactly one per pathway\n  { ?reaction (bp:left|bp:right) ?protein . }\n  UNION { ?reaction (bp:left|bp:right) ?cx . ?cx bp:component+ ?protein . }\n  UNION { ?reaction (bp:left|bp:right) ?group . ?group bp:memberPhysicalEntity+ ?protein . }\n  UNION { ?catalysis a bp:Catalysis ; bp:controlled ?reaction ; bp:controller ?ctrl .\n          ?ctrl bp:memberPhysicalEntity* ?protein . }\n}\nORDER BY ?pathwayName\n",
+          "query_sha256": "5bb70818212a855eba4540e37a8dfabf54ec834461bc9824bfe857212b905833",
+          "bind": {
+            "variable": "targetAcc",
+            "term": "\"{item}\"^^xsd:string",
+            "key_regex": "(?<item>[A-Z0-9]+)"
+          },
+          "params": [],
+          "batch_size": 50
+        }
+      ],
+      "output": {
+        "aggregate": "list",
+        "columns": [
+          {
+            "var": "stId",
+            "name": "reactome_id",
+            "transform": "none"
+          },
+          {
+            "var": "pathwayName",
+            "name": "reactome_pathway",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "P04637",
+        "P00533"
+      ],
+      "sha256": "a6fb093b3230ae034c4b9c59c32d0132a291521b00c1afa98f0691a0f3fe938f"
     }
   ]
 }

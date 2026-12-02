@@ -245,6 +245,8 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] rsID → variant: resolution `resolve:rsid` (`recipes/rsid.yaml`,
   `togovar/rsid_consequence`), transform `hco_variant`. Tests in
   `tests/rsid.test.ts` (rsIDs → variants → TogoVar recipe).
-- [ ] Gene-list summary for example 3 (specs §5.4);
-  `uniprot_reactome_pathways` if TogoMCP has a fitting example.
+- [x] `uniprot_reactome_pathways` (specs §5.3): `reactome/protein_pathway_list`
+  (TogoMCP v2.36.0, `recipes/TOGOMCP_REF`), typed-literal `VALUES ?targetAcc`,
+  keyed on `?stId`, direct pathways only. Tests in `tests/reactome.test.ts`.
+- [ ] Gene-list summary for example 3 (specs §5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

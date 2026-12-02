@@ -127,3 +127,22 @@ describe.skipIf(!live)('rsIDs (live, TogoVar SPARQL)', () => {
     expect(v('rs334')).toEqual(['11-5227002-T-A', '11-5227002-T-G']);
   });
 });
+
+describe.skipIf(!live)('Reactome pathways (live, RDF Portal)', () => {
+  it('runs uniprot_reactome_pathways: direct pathways keyed on stId', { timeout: 180_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('recipe:uniprot_reactome_pathways', 'uniprot', bundle)!;
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const res = await runOperation({ op, steps: planSteps(op, {}), items: ['O75116', 'P04637'], storeRoot: root, client });
+    expect(res.state, JSON.stringify(res.steps.flatMap((s) => s.batches).map((b) => [b.status, b.error_kind, b.http_status, b.attempts]))).toBe('done');
+    // ROCK2: 11 pathways that hold its reactions directly (TogoMCP v2.36.0, 2026-12-03).
+    const rock2 = new Set(res.results.get('O75116')!.map((r) => r['stId']));
+    expect(rock2.size).toBe(11);
+    expect(rock2).toContain('R-HSA-5627117');
+    expect(rock2).not.toContain('R-HSA-162582'); // the top-level "Signal Transduction" ancestor
+    expect(res.results.get('P04637')!.length).toBeGreaterThan(0);
+  });
+});

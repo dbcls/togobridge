@@ -1,0 +1,31 @@
+# TogoBridge recipe. Format: docs/recipe_spec.md
+recipe_spec: 1
+id: uniprot_reactome_pathways
+version: 1
+title_ja: UniProt ID から Reactome のパスウェイを取得
+summary_ja: >-
+  各タンパク質が反応に直接関わるヒトの Reactome パスウェイ（安定 ID R-HSA-… と名称）を取得します。
+  複合体やタンパク質グループの一員としての関与、アイソフォームも含めます。上位のパスウェイ（例 Signaling Pathways）は含めません。
+input:
+  kind: uniprot
+  # Canonical accession (no isoform suffix); the example itself also matches
+  # the isoforms (ACC-N) of each accession.
+  pattern: '[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}'
+steps:
+  - type: sparql
+    # TogoMCP reactome MIE, example protein_pathway_list, used as published:
+    # its VALUES ?targetAcc block is filled with the batch. Keyed on ?stId
+    # (stable); ?pathway is a per-release BioPAX counter and is not kept.
+    source: {database: reactome, example: protein_pathway_list}
+    bind:
+      variable: targetAcc
+      term: '"{item}"^^xsd:string'
+      key_regex: '(?<item>[A-Z0-9]+)'
+    # 50 proteins: 23.6 s, 807 rows; 20: 11.5 s (2026-12-03, rdfportal.org/ebi).
+    batch_size: 50
+output:
+  aggregate: list
+  columns:
+    - {var: stId, name: reactome_id}
+    - {var: pathwayName, name: reactome_pathway}
+test_items: [P04637, P00533]

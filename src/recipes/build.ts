@@ -41,6 +41,9 @@ function escapeRe(s: string): string {
 }
 
 /** Expand `pfx:local` to `<iri>` with the given prefixes; other tokens unchanged. */
+/** A literal term's value: `"x"`, `"x"^^xsd:string`, `"x"@en` → x. */
+const LITERAL_VALUE = /^"(.*)"(?:\^\^\S+|@[\w-]+)?$/s;
+
 export function expand(token: string, pfx: Map<string, string>): string {
   const m = /^([A-Za-z][\w.-]*):(\S*)$/.exec(token);
   if (m && m[1] && pfx.has(m[1])) return `<${pfx.get(m[1])!.slice(1, -1)}${m[2] ?? ''}>`;
@@ -167,9 +170,9 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, index: number, src
   } catch (e) {
     throw new RecipeError(`${where}: ${(e as Error).message}`);
   }
-  // A VALUES term is an IRI (<…>) or a plain literal ("…"); key_regex sees its value.
+  // A VALUES term is an IRI (<…>) or a literal ("…", typed or tagged); key_regex sees its value.
   const ownItems = own.map((t) => {
-    const v = t.replace(/^<(.*)>$/s, '$1').replace(/^"(.*)"$/s, '$1');
+    const v = t.replace(/^<(.*)>$/s, '$1').replace(LITERAL_VALUE, '$1');
     const m = keyRe.exec(v);
     if (!m?.groups?.['item']) throw new RecipeError(`${where}: key_regex does not match the example's anchor ${t}`);
     const item = m.groups['item'];
@@ -198,7 +201,7 @@ function resolveStep(r: RecipeSource, step: SourceSparqlStep, index: number, src
     bind.introduce = true;
     // Each test item, written with term, must map back to itself through key_regex.
     const terms = valuesItems(bindItems(q, bind, r.test_items, r.input.pattern), b.variable).map((t) => expand(t, pfx));
-    const back = terms.map((t) => keyRe.exec(t.replace(/^<(.*)>$/s, '$1').replace(/^"(.*)"$/s, '$1'))?.groups?.['item']);
+    const back = terms.map((t) => keyRe.exec(t.replace(/^<(.*)>$/s, '$1').replace(LITERAL_VALUE, '$1'))?.groups?.['item']);
     const want = [...new Set(r.test_items.map((t) => normalizeItem(b.normalize, t)))];
     if (JSON.stringify(back) !== JSON.stringify(want)) throw new RecipeError(`${where}: key_regex does not map the test items back (${back})`);
   }

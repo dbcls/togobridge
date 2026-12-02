@@ -153,9 +153,10 @@ explained in the report (仕様書2.4):
   query (replace a fixed anchor IRI with a variable plus `VALUES`, add the
   variable to SELECT, drop `LIMIT`) is a build-time transform here, checked
   by running the transformed query with the example's own anchor and
-  comparing with the example's `verified:` block. Where no example fits
-  (e.g. Reactome pathways per protein as rows), the recipe waits until the
-  MIE author adds an example for its own sake, or is dropped.
+  comparing with the example's `verified:` block. Where no example fits,
+  the recipe waits until the MIE author adds an example for its own sake,
+  or is dropped (as Reactome pathways per protein as rows did until
+  TogoMCP v2.36.0 added `reactome/protein_pathway_list`).
 
 ### 5.2 Recipe format
 
@@ -249,7 +250,7 @@ Fit of current MIE examples (TogoMCP `dev`, 2026-11-26):
 | compound name → ChEMBL ID | `chembl/molecule_name_resolve` | yes (`VALUES ?brand` + `bif:contains` OR) | none; use binder `bif_or` |
 | ChEMBL ID → IC50 vs. target | `chembl/target_activities` | partly: `VALUES ?target`, molecule not anchored, `LIMIT 50` | done 2026-12-02 without changing TogoMCP: `introduce` `VALUES ?molecule`, `drop_limit`, target as a param, statistics in nM only (recipe_spec §2.2) |
 | UniProt → GO terms | `uniprot/go_label_pin` | no: subject is a fixed IRI | rewrite with `VALUES ?protein` (same verified result) |
-| UniProt → Reactome pathways | `reactome/protein_to_pathways` | partly: `VALUES ?targetAcc`, but returns COUNT | add a row-level variant (accession, pathway id, name) |
+| UniProt → Reactome pathways | `reactome/protein_pathway_list` (TogoMCP v2.36.0; `protein_to_pathways` only counts) | yes: `VALUES ?targetAcc` of typed literals | done 2026-12-03: keyed on `?stId` |
 | variant → ClinVar significance | `togovar/clinvar_significance` | no: fixed variant IRI | done 2026-12-02: anchor → `VALUES ?variant`, items as hco local IDs (recipe_spec §2.3) |
 | gene → variants | `togovar/gene_variants` | to check (gene-anchored) | rewrite with `VALUES` if needed |
 | TogoVar frequencies | none | not in SPARQL | REST step of the TogoVar recipe |
@@ -281,6 +282,15 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
   steps get every variant (100 per batch; 0.24 s and 1.0 s). A variant
   with frequencies but no ClinVar record is あり with n = 0. Which panels
   count as Japanese is to be confirmed with DBCLS.
+- **`uniprot_reactome_pathways`** (implemented 2026-12-03): input a
+  UniProt accession column (canonical; the example also matches its
+  isoforms). `reactome/protein_pathway_list` as published fills
+  `VALUES ?targetAcc` with the batch (`"P04637"^^xsd:string`). Per protein,
+  as lists: the stable pathway ID `reactome_id` (R-HSA-…, from `?stId`; the
+  BioPAX `?pathway` IRI changes every release and is not kept) and
+  `reactome_pathway`. Only the pathways that hold the protein's reactions
+  directly (ROCK2: 11), not their ancestors such as "Signaling Pathways"
+  (with ancestors: 31). 50 proteins per batch (23.6 s, 807 rows).
 - **`chembl_ic50_by_target`** (implemented 2026-12-02): input a ChEMBL
   molecule ID column (from the table or from `resolve:compound_name`),
   required param `target` (a ChEMBL target ID that the user chooses, e.g.
