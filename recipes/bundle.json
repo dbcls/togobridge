@@ -134,6 +134,60 @@
       "sha256": "63fbc7351b2914e0e84b5a2d856bbfe26a1118260f1e3aa1252b54ece7dec813"
     },
     {
+      "id": "rsid",
+      "use": "resolve",
+      "version": 1,
+      "title_ja": "dbSNP の rs 番号から変異（GRCh38）へ（TogoVar）",
+      "summary_ja": "rs 番号（例 rs671）を TogoVar で GRCh38 の変異（例 12-111803962-G-A）に変換し、最も重い影響 （SO の用語）を添えます。1つの rs 番号が複数の変異（複数アレルの部位）に当たる場合は、行を増やしてすべて残します。 新しい変異の列は togovar_jp_frequency_clinical に使えます。",
+      "input": {
+        "kind": "dbsnp",
+        "pattern": "[Rr][Ss][1-9][0-9]{0,11}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "togovar",
+          "example": "rsid_consequence",
+          "endpoint": "https://grch38.togovar.org/sparql",
+          "example_sha256": "bce95cb575df06067c7d79d813a45cd241f90864437f14b685fcf23fb7452a83",
+          "example_verified": {
+            "row_count": 1
+          },
+          "query": "PREFIX tgvo: <http://togovar.org/vocabulary/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?rs ?variant ?soConsequence ?soLabel\nWHERE {\n  VALUES ?rs { <http://identifiers.org/dbsnp/rs671> }\n  GRAPH <http://togovar.org/variant/annotation/ensembl> {\n    ?variant rdfs:seeAlso ?rs ;\n             tgvo:most_severe_consequence ?soConsequence .\n  }\n  GRAPH <http://togovar.org/so> {               # SO term labels live in the embedded `so` graph\n    ?soConsequence rdfs:label ?soLabel .\n  }\n}\n",
+          "query_sha256": "370e4c9eb169c2d865d9686e78da75f12344312d47bc57004874c373430357da",
+          "bind": {
+            "variable": "rs",
+            "term": "<http://identifiers.org/dbsnp/{item}>",
+            "key_regex": "http://identifiers\\.org/dbsnp/(?<item>rs[0-9]+)",
+            "normalize": "lowercase"
+          },
+          "params": [],
+          "batch_size": 200
+        }
+      ],
+      "output": {
+        "expand": "grch38_variant",
+        "columns": [
+          {
+            "var": "variant",
+            "name": "grch38_variant",
+            "transform": "hco_variant"
+          },
+          {
+            "var": "soLabel",
+            "name": "most_severe_consequence",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "rs80338943",
+        "RS72474224"
+      ],
+      "sha256": "b619f9ab71c57a0a64634459dbcc88fcabb281fbc59fa16782e8ab8cfa18a197"
+    },
+    {
       "id": "togovar_jp_frequency_clinical",
       "version": 1,
       "title_ja": "変異から日本人集団の頻度と臨床的意義を取得（TogoVar）",

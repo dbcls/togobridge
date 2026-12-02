@@ -9,7 +9,8 @@
 // only drift signal): every test item must return a row, and every output
 // column of the step must be non-empty for at least one of them (a renamed
 // API field leaves it silently empty, as in the 2026-10 TogoVar reload).
-// Network failures (5xx, timeouts) are NET-FAIL and do not count as failures.
+// Network failures (5xx, timeouts, including a Virtuoso timeout reported with
+// another status) are NET-FAIL and do not count as failures.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { bindItems, normalizeItem } from '../dist/recipes/bind.js';
 import { frequencyQuery, frequencyRow } from '../dist/fetch/togovar.js';
@@ -25,7 +26,13 @@ async function run(endpoint, query) {
     body: new URLSearchParams({ query }),
     signal: AbortSignal.timeout(90_000),
   });
-  if (!r.ok) { const e = new Error(`HTTP ${r.status}`); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const body = (await r.text()).slice(0, 200).replace(/\s+/g, ' ');
+    const e = new Error(`HTTP ${r.status}: ${body}`);
+    // Virtuoso reports an overloaded endpoint as a timeout, sometimes with 400.
+    e.status = /timeout|timed out/i.test(body) ? 503 : r.status;
+    throw e;
+  }
   return (await r.json()).results.bindings;
 }
 

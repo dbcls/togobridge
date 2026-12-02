@@ -334,8 +334,13 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
   filter on frequency.
 - **Example 3 input forms** (proposal, to settle under 仕様書2.1.1 with
   DBCLS and trial users):
-  - *Variant list* (GRCh38 form implemented 2026-12-02; rsID → variant
-    is a later resolution from `togovar/rsid_consequence`): accept rsID and GRCh38 `chr-pos-ref-alt` only. Other
+  - *Variant list* (implemented 2026-12-02): GRCh38 `chr-pos-ref-alt`
+    goes to `togovar_jp_frequency_clinical` directly; rsIDs first go
+    through `resolve:rsid` (batched SPARQL from `togovar/rsid_consequence`,
+    200 per batch, 0.27 s for 179), which adds a `grch38_variant` column
+    and the most severe consequence. A multi-allelic rsID keeps one row
+    per variant (rs334: T>A and T>G); an rsID TogoVar does not know is
+    なし. Accept rsID and GRCh38 `chr-pos-ref-alt` only. Other
     notations (HGVS etc.) are reported as unresolved. Variant IRIs follow
     the MIE pattern `hco/{chr}/GRCh38#{pos_vcf}-{ref_vcf}-{alt_vcf}`, so the
     `chr-pos-ref-alt` form must be normalized to VCF positions first
