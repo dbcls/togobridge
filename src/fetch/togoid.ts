@@ -78,7 +78,7 @@ export function togoidFetcher(client: HttpClient, step: TogoidStep, cacheKey: st
           continue;
         }
         const owners = byKey.get(sourceKey(src, p[0]));
-        const value = p[1].trim().replace(/^\//, '');
+        const value = p[1].trim();
         if (!owners || !target.test(value)) {
           unmatched++;
           continue;

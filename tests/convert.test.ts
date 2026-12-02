@@ -26,7 +26,8 @@ import { convertOp, findOperation } from '../src/ops/registry.js';
 const TOGOID: Record<string, Record<string, string[]>> = {
   'hgnc_symbol,hgnc': { EGFR: ['3236'], TP53: ['11998'] },
   'hgnc,uniprot': { '3236': ['P00533'], '11998': ['P04637', 'Q53GA5'] }, // TP53 → 2 entries (1:N)
-  'chembl_compound,pubchem_compound': { CHEMBL25: ['/2244'] }, // TogoID's leading slash
+  // CHEMBL941: the malformed '/…' target TogoID served until togoid-config#414 (fixed 2026-12-02).
+  'chembl_compound,pubchem_compound': { CHEMBL25: ['2244'], CHEMBL941: ['/5291'] },
 };
 const PREV: Record<string, Array<[string, string]>> = { ERBB: [['HGNC:3236', 'EGFR']] };
 const ALIAS: Record<string, Array<[string, string]>> = {
@@ -103,7 +104,7 @@ describe('TogoID details', () => {
     expect(sourceKey('pubchem_compound', 'CID2244')).toBe('2244');
   });
 
-  it('prefixes HGNC IDs, strips the stray slash, and keeps 1:N', async () => {
+  it('prefixes HGNC IDs, keeps 1:N, and counts a malformed target as unmatched', async () => {
     const client = new HttpClient({ allowedHosts: ['127.0.0.1'] });
     const op = convertOp('hgnc_id', 'uniprot', { togoid: `http://127.0.0.1:${port}/togoid/convert` })!;
     const step = op.steps[0]!;
@@ -117,8 +118,11 @@ describe('TogoID details', () => {
     const pc = convertOp('chembl', 'pubchem_cid', { togoid: `http://127.0.0.1:${port}/togoid/convert` })!;
     const ps = pc.steps[0]!;
     if (ps.type !== 'togoid') throw new Error('expected a TogoID step');
-    const r2 = await togoidFetcher(client, ps, 'k').fetch(['CHEMBL25'], undefined);
+    const r2 = await togoidFetcher(client, ps, 'k').fetch(['CHEMBL25', 'CHEMBL941'], undefined);
     expect(r2.byItem.get('CHEMBL25')).toEqual([{ id: '2244' }]);
+    // Not repaired: it fails the PubChem CID pattern and is counted.
+    expect(r2.byItem.get('CHEMBL941')).toEqual([]);
+    expect(r2.unmatched).toBe(1);
   });
 
   it('offers only supported conversions', () => {

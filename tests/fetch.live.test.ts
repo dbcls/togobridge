@@ -40,6 +40,11 @@ describe.skipIf(!live)('TogoID and HGNC (live)', () => {
     const conv = convertOp('hgnc_id', 'uniprot')!;
     const r2 = await runOperation({ op: conv, steps: planSteps(conv, {}), items: ['HGNC:3236'], storeRoot: root, client });
     expect(r2.results.get('HGNC:3236')?.map((x) => x['id'])).toContain('P00533');
+
+    // Bare CIDs, no leading '/' (togoid-config#414, fixed 2026-12-02).
+    const pc = convertOp('chembl', 'pubchem_cid')!;
+    const r3 = await runOperation({ op: pc, steps: planSteps(pc, {}), items: ['CHEMBL25'], storeRoot: root, client });
+    expect(r3.results.get('CHEMBL25')?.map((x) => x['id'])).toEqual(['2244']);
   });
 });
 
