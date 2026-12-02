@@ -280,7 +280,7 @@ describe('join, summarize, export (list recipe)', () => {
     expect(String(batch[9])).not.toContain('zqmark-bad');
     const prov = sheetRows(wb.getWorksheet('処理の来歴')!).map((x) => x.join('\t')).join('\n');
     expect(prov).toContain('uniprot_go_terms');
-    expect(prov).toContain('v2.35.0');
+    expect(prov).toContain(readFileSync('recipes/TOGOMCP_REF', 'utf8').trim());
   });
 
   it('exports csv with a BOM', async () => {

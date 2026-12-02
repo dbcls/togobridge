@@ -78,6 +78,8 @@ bind:
   normalize: lowercase         # optional: items are sent and matched in this form
   term: '"{item}"'
   key_regex: '(?<item>.+)'     # a literal key: matched against its value
+  # A typed or tagged literal works the same way: term '"{item}"^^xsd:string'
+  # when the example writes "O75116"^^xsd:string (uniprot_reactome_pathways).
 output:
   expand: chembl
 ```
@@ -175,9 +177,10 @@ as published with PREFIXes); each recipe has a `sha256` over its entry. The
 send log records `id`, `version`, `sha256` and `query_sha256` with every send
 (仕様書2.2（８）).
 
-Where no example fits even after the transforms (e.g. Reactome pathways of a
-protein as rows: the published example counts them), the recipe waits until
-an MIE example exists for its own sake, or is not made.
+Where no example fits even after the transforms, the recipe waits until an
+MIE example exists for its own sake, or is not made. (Reactome pathways of a
+protein as rows waited until TogoMCP v2.36.0 added
+`reactome/protein_pathway_list`; `protein_to_pathways` only counts them.)
 
 ## 4. The binder (run time)
 
