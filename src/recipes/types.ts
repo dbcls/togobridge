@@ -19,8 +19,13 @@ export type QueryEdit = 'drop_limit';
  * `bif:contains "'a' OR 'b'"` text prefilter (Virtuoso) to the same items.
  */
 export type BindKind = 'values' | 'bif_or';
-/** Items are sent and matched in this form; the table keeps its own spelling. */
-export type BindNormalize = 'lowercase';
+/**
+ * Items are sent and matched in this form; the table keeps its own spelling.
+ * `grch38_variant`: `chr12:111803962:G>A`, `12-111803962-G-A` and the like
+ * become the hco local ID `12/GRCh38#111803962-G-A` (VCF position and
+ * alleles, as in TogoVar's variant IRIs).
+ */
+export type BindNormalize = 'lowercase' | 'grch38_variant';
 /** `recipe`: adds attribute columns. `resolve`: a name resolution (specs §5.4), one row per match. */
 export type RecipeUse = 'recipe' | 'resolve';
 
@@ -76,6 +81,28 @@ export interface SourceSparqlStep {
 export interface SourceRestStep {
   type: 'rest';
   operation: RestOperation;
+  batch_size?: number;
+}
+
+/** A REST step (bundle form): a fixed operation implemented in src/fetch/. */
+export interface BundleRestStep {
+  type: 'rest';
+  operation: RestOperation;
+  endpoint: string;
+  batch_size: number;
+}
+
+/**
+ * One output column. `step` (default 0) is the step whose rows it reads; a
+ * column of a later step takes that step's first row (a REST step returns at
+ * most one row per item), and `type: number` writes it as a number.
+ */
+export interface OutputColumn {
+  var: string;
+  name: string;
+  transform: Transform;
+  step?: number;
+  type?: 'number';
 }
 
 export interface RecipeSource {
@@ -90,7 +117,12 @@ export interface RecipeSource {
   params?: RecipeParam[];
   steps: Array<SourceSparqlStep | SourceRestStep>;
   /** `aggregate` for recipes; `expand` (the kind of the first column, a new identifier) for resolutions. */
-  output: { aggregate?: Aggregate; expand?: ColumnKind; unit?: OutputUnit; columns: Array<{ var: string; name: string; transform?: Transform }> };
+  output: {
+    aggregate?: Aggregate;
+    expand?: ColumnKind;
+    unit?: OutputUnit;
+    columns: Array<{ var: string; name: string; transform?: Transform; step?: number; type?: 'number' }>;
+  };
   test_items: string[];
 }
 
@@ -116,7 +148,7 @@ export interface BundleSparqlStep {
   batch_size: number;
 }
 
-export type OutputColumns = Array<{ var: string; name: string; transform: Transform }>;
+export type OutputColumns = OutputColumn[];
 
 /**
  * numeric_summary only: statistics use only the rows whose `var` equals
@@ -136,7 +168,7 @@ export interface BundleRecipe {
   summary_ja: string;
   input: { kind: ColumnKind; pattern: string };
   params: Array<{ name: string; label_ja: string; pattern: string; default?: string }>;
-  steps: Array<BundleSparqlStep | { type: 'rest'; operation: RestOperation }>;
+  steps: Array<BundleSparqlStep | BundleRestStep>;
   output: { aggregate: Aggregate; unit?: OutputUnit; columns: OutputColumns } | { expand: ColumnKind; columns: OutputColumns };
   test_items: string[];
   sha256: string;

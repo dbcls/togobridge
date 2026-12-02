@@ -237,6 +237,12 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] `chembl_ic50_by_target` (specs §5.3): bind `introduce` (VALUES on an
   open variable), drift check on the published example (`check_query`),
   `output.unit` (statistics in nM only). Tests in `tests/ic50.test.ts`.
-- [ ] `togovar_jp_frequency_clinical` (SPARQL step + REST step), then
-  `uniprot_reactome_pathways` if TogoMCP has a fitting example.
+- [x] `togovar_jp_frequency_clinical` (specs §5.3; recipe_spec §2.3): SPARQL step
+  `togovar/clinvar_significance` + REST step `togovar_frequency`
+  (`src/fetch/togovar.ts`), every item to both steps (`step_mode: all`),
+  later-step columns, normalize `grch38_variant` (hco local IDs), REST
+  check in `check-recipes.mjs`. Tests in `tests/togovar.test.ts`.
+- [ ] rsID → variant resolution (`togovar/rsid_consequence`); gene-list
+  summary for example 3 (specs §5.4); `uniprot_reactome_pathways` if
+  TogoMCP has a fitting example.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

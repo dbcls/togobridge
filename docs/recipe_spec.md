@@ -46,8 +46,9 @@ steps:
       key_regex: 'http://purl\.uniprot\.org/uniprot/(?<item>[A-Z0-9]+)'  # JS syntax
     edits: [drop_limit]        # optional build-time edits
     batch_size: 200
-  # - type: rest               # a named operation implemented in TogoBridge
+  # - type: rest               # a named operation implemented in TogoBridge (§2.3)
   #   operation: togovar_frequency
+  #   batch_size: 100
 output:
   aggregate: list              # list | numeric_summary | first
   # unit: {var: units, value: nM}   # numeric_summary only (§2.2)
@@ -55,6 +56,7 @@ output:
   columns:
     - {var: goTerm, name: go_id, transform: obo_curie}    # none | local_name | obo_curie
     - {var: label, name: go_label}
+    # - {var: tommo_af, name: tommo_af, step: 1, type: number}   # a later step's column (§2.3)
 test_items: [P01308, P69905]   # not benchmark subjects; each must return ≥ 1 row
 ```
 
@@ -108,6 +110,35 @@ output:
   2026-12-02), and the example's own trap says to bind units when comparing
   values. An empty value is not a number (it used to count as 0).
 
+### 2.3 Several steps, REST steps and variants (`togovar_jp_frequency_clinical`)
+
+- A recipe with several steps sends **every item to every step** (unlike
+  the fallback steps of functions such as gene-symbol resolution, where a
+  later step gets only what earlier steps missed). Step 0 must be a SPARQL
+  step; its rows go through `output.aggregate`, and `n` counts them.
+- A column with `step: i` (i > 0) reads step i, which returns at most one
+  row per item; the column takes that row's value, or is empty. `type:
+  number` (later steps only) writes it as a number. Every later step needs
+  at least one column. An item is あり if any step returned a row.
+- `type: rest` names a fixed operation implemented in `src/fetch/`; no
+  URLs or queries come from the recipe. The trial has one,
+  `togovar_frequency` (input kind `grch38_variant`, `batch_size` ≤ 1000,
+  default 100): one row per variant with `<panel>_af`, `_ac`, `_an`,
+  `_filter` for each frequency panel TogoVar returns (`jga_wgs.jgad000758`
+  becomes `jga_wgs_jgad000758`), `rs` and `tgv_id`. The build refuses
+  other column vars. The bundle records its endpoint.
+- `bind.normalize: grch38_variant`: `12-111803962-G-A`,
+  `chr12:111803962:G>A`, `12_111803962_G_A` and the like become the hco
+  local ID `12/GRCh38#111803962-G-A`, so `term`
+  `<http://identifiers.org/hco/{item}>` gives TogoVar's variant IRI.
+  Position and alleles are VCF style (an indel keeps its anchor base), as
+  in the IRI and in the REST API; other notations (HGVS, `-` for an empty
+  allele, rsIDs) do not match the input pattern and are never sent.
+- The binder refuses an item that would leave its term (`>`, `<`, `"`,
+  space and the like in an IRI; a quote in a literal), whatever the input
+  pattern allows. (A `#` inside an IRI in a `VALUES` block is not a
+  comment.)
+
 ## 3. Build (example → batch query)
 
 `scripts/build-recipes.mjs` reads the MIE files and `endpoints.csv` of
@@ -158,7 +189,11 @@ Batches of `batch_size`.
 - CI: `build-recipes.mjs --check` (bundle matches `recipes/` and
   `TOGOMCP_REF`).
 - Weekly `recipes-drift.yml`: rebuild against TogoMCP `main`, then
-  `check-recipes.mjs`: the batch query with the example's own anchor must
+  `check-recipes.mjs`: for a REST step, every test item must return a row
+  and every column of the step must be non-empty for at least one test
+  item (no MIE example backs the step, so this is its only drift signal;
+  the 2026-10 TogoVar reload renamed fields and left them silently empty);
+  for a SPARQL step, the batch query with the example's own anchor must
   reproduce the example's `verified:` result (the transform kept the
   meaning; with `introduce`, `check_query` is run instead, since the
   transform only narrows it), and every test item must return rows. Params

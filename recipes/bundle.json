@@ -134,6 +134,116 @@
       "sha256": "63fbc7351b2914e0e84b5a2d856bbfe26a1118260f1e3aa1252b54ece7dec813"
     },
     {
+      "id": "togovar_jp_frequency_clinical",
+      "version": 1,
+      "title_ja": "変異から日本人集団の頻度と臨床的意義を取得（TogoVar）",
+      "summary_ja": "GRCh38 の変異（例 12-111803962-G-A、chr12:111803962:G>A）ごとに、TogoVar に収録された ClinVar の生殖細胞系列の臨床的意義と、日本人集団（ToMMo、GEM-J、JGA-WES、NCBN）と gnomAD のアレル頻度を取得します。位置と塩基は VCF の書き方（挿入・欠失は直前の塩基を含める）で指定します。",
+      "input": {
+        "kind": "grch38_variant",
+        "pattern": "(?:[Cc][Hh][Rr])?(?:[1-9]|1[0-9]|2[0-2]|[XYxy]|[Mm][Tt]?)(?:[-:_]|/GRCh38#)[1-9][0-9]{0,8}[-:_][ACGTNacgtn]{1,1000}[-:_>/][ACGTNacgtn]{1,1000}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "togovar",
+          "example": "clinvar_significance",
+          "endpoint": "https://grch38.togovar.org/sparql",
+          "example_sha256": "3a7b014f22756cb1c32ee8344904289e143a1469794ba57ec6fa59da37721657",
+          "example_verified": {
+            "row_count": 1
+          },
+          "query": "PREFIX gvo:     <http://genome-variation.org/resource#>\nPREFIX rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\nPREFIX rdfs:    <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX med2rdf: <http://med2rdf.org/ontology/med2rdf#>\nPREFIX cvo:     <http://purl.jp/bio/10/clinvar/>\nSELECT DISTINCT ?variant ?alleleId ?variationId ?gene ?name ?significance ?reviewStatus\nWHERE {\n  VALUES ?variant { <http://identifiers.org/hco/12/GRCh38#111803962-G-A> }\n  GRAPH <http://togovar.org/variant> {\n    ?variant gvo:info ?info .\n    ?info rdfs:label \"ALLELEID\" ; rdf:value ?alleleId .       # ClinVar AlleleID, an integer\n  }\n  GRAPH <http://togovar.org/clinvar> {\n    ?alleleNode cvo:allele_id ?alleleId ;\n                cvo:variation_id ?variationId ;\n                med2rdf:gene ?gene .\n    OPTIONAL { ?alleleNode cvo:name ?name FILTER(isLiteral(?name)) }\n    ?varNode a cvo:VariationArchiveType ;\n             cvo:variation_id ?variationId ;\n             cvo:classified_record/cvo:classifications/cvo:germline_classification ?gc .\n    ?gc cvo:description ?significance .          # THE aggregate significance literal\n    OPTIONAL { ?gc cvo:review_status ?reviewStatus }\n  }\n}\n",
+          "query_sha256": "8b49877d47a3a65b78c408d5718af7075c0a318dd7b4452c33ddc2b5ccc4b4ad",
+          "bind": {
+            "variable": "variant",
+            "term": "<http://identifiers.org/hco/{item}>",
+            "key_regex": "http://identifiers\\.org/hco/(?<item>(?:[0-9]{1,2}|X|Y|MT)/GRCh38#[0-9]+-[ACGTN]+-[ACGTN]+)",
+            "normalize": "grch38_variant"
+          },
+          "params": [],
+          "batch_size": 100
+        },
+        {
+          "type": "rest",
+          "operation": "togovar_frequency",
+          "endpoint": "https://grch38.togovar.org/api/search/variant",
+          "batch_size": 100
+        }
+      ],
+      "output": {
+        "aggregate": "list",
+        "columns": [
+          {
+            "var": "significance",
+            "name": "clinvar_significance",
+            "transform": "none"
+          },
+          {
+            "var": "reviewStatus",
+            "name": "clinvar_review_status",
+            "transform": "none"
+          },
+          {
+            "var": "gene",
+            "name": "clinvar_ncbigene",
+            "transform": "local_name"
+          },
+          {
+            "var": "variationId",
+            "name": "clinvar_variation_id",
+            "transform": "none"
+          },
+          {
+            "var": "tommo_af",
+            "name": "tommo_af",
+            "transform": "none",
+            "step": 1,
+            "type": "number"
+          },
+          {
+            "var": "gem_j_wga_af",
+            "name": "gem_j_af",
+            "transform": "none",
+            "step": 1,
+            "type": "number"
+          },
+          {
+            "var": "jga_wes_af",
+            "name": "jga_wes_af",
+            "transform": "none",
+            "step": 1,
+            "type": "number"
+          },
+          {
+            "var": "ncbn_af",
+            "name": "ncbn_af",
+            "transform": "none",
+            "step": 1,
+            "type": "number"
+          },
+          {
+            "var": "gnomad_genomes_af",
+            "name": "gnomad_genomes_af",
+            "transform": "none",
+            "step": 1,
+            "type": "number"
+          },
+          {
+            "var": "rs",
+            "name": "dbsnp",
+            "transform": "none",
+            "step": 1
+          }
+        ]
+      },
+      "test_items": [
+        "13-20189346-AG-A",
+        "chr13:20189473:C>T"
+      ],
+      "sha256": "abc82470af657af30b5f06f13a742c1c97e7f7224c27f2ad15af59966b35ceb7"
+    },
+    {
       "id": "uniprot_go_terms",
       "version": 1,
       "title_ja": "UniProt ID から GO 用語を取得",

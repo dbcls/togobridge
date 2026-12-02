@@ -35,7 +35,11 @@ export interface PlanCounts {
   n_rejected: number;
   /** Values that may be sent (n_distinct - n_rejected). */
   n_items: number;
-  /** Batches of the first step (later steps send only what earlier ones missed). */
+  /**
+   * Batches to send: of the first step when later steps are fallbacks (they
+   * send only what earlier ones missed); of every step when each step gets
+   * every item (a recipe with a REST step).
+   */
   n_batches: number;
 }
 
@@ -170,7 +174,7 @@ export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
     steps,
     ...(op.output.mode === 'expand' ? { output_kind: op.output.kind } : {}),
     source: { table: input.table, column: input.column },
-    counts: { n_distinct: input.values.length, n_rejected: rejected.length, n_items: ok.length, n_batches: Math.ceil(ok.length / first.batch_size) },
+    counts: { n_distinct: input.values.length, n_rejected: rejected.length, n_items: ok.length, n_batches: op.step_mode === 'all' ? steps.reduce((n, s) => n + Math.ceil(ok.length / s.batch_size), 0) : Math.ceil(ok.length / first.batch_size) },
     items_sha256: itemsSha256(ok),
     items: ok,
     rejected,
