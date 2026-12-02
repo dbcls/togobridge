@@ -388,10 +388,10 @@ step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>`,
   of a later plan; it may be sent only if the column it came from may be.
 - TogoID quirks handled in `src/fetch/togoid.ts`: sources come back in
   TogoID's normal form (`HGNC:3236` for `3236`, upper-case symbols,
-  Ensembl without version, `CID2244` for `2244`); ChEMBL → PubChem targets
-  come back as `/2244` (leading slash removed; worth reporting to TogoID).
-  A target that does not match the target pattern is counted as
-  unmatched and dropped.
+  Ensembl without version, `CID2244` for `2244`). A target that does not
+  match the target pattern is counted as unmatched and dropped, not
+  repaired (ChEMBL → PubChem targets came back as `/2244` until TogoID
+  fixed togoid-config#414 on 2026-12-02).
 - **Gene symbols** (`resolve:gene_symbol`): step 1 TogoID
   `hgnc_symbol → hgnc`; step 2 HGNC REST for the symbols step 1 did not
   convert (previous symbol, then alias; one symbol per batch; 10 per

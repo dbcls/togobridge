@@ -141,7 +141,7 @@ const CHEMBL: Record<string, Array<[string, string, string]>> = {
     ['CHEMBL1642', 'IMATINIB MESYLATE', 'SmallMolecule'],
   ],
 };
-const PUBCHEM: Record<string, string[]> = { CHEMBL25: ['/2244'], CHEMBL941: ['/5291'] };
+const PUBCHEM: Record<string, string[]> = { CHEMBL25: ['2244'], CHEMBL941: ['5291'] };
 
 let server: Server;
 let port = 0;
