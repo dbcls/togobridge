@@ -281,6 +281,9 @@ describe('plans', () => {
       assertNoValues(run.text);
       expect(run.text).toContain('実行中');
       expect(run.text).toContain('バックグラウンド');
+      // The model is asked to wait for the user, not to poll (in a chat with a shell it ran `sleep` and polled).
+      expect(run.text).toContain('利用者がそれを知らせるまで待ってください');
+      expect(run.text).not.toMatch(/秒以上あけて/);
       expect((await readPlan(id))?.state).toBe('running');
 
       // A second click (or another process) cannot start it again.
@@ -290,6 +293,8 @@ describe('plans', () => {
       const status = await call(c, 'get_plan_status', { plan_id: id });
       assertNoValues(status.text);
       expect(status.text).toContain('実行中');
+      // Views opened by get_plan_status know it, to stay small and not report the end.
+      expect(status.r.structuredContent).toMatchObject({ plan_id: id, view: 'status' });
 
       // The view polls get_plan until the run ends.
       let plan: { state: string; progress?: unknown; items?: unknown } | undefined;

@@ -108,7 +108,7 @@ export function planStatusText(p: Plan, newColumn?: string): string {
   if (p.state === 'running') {
     lines.push(
       `- 送信 ${p.progress?.batches_done ?? 0}回済み${(p.progress?.batches_done ?? 0) <= c.n_batches ? `（予定 ${c.n_batches}回）` : ''}`,
-      'バックグラウンドで送信を続けています。確認画面に進み具合が出ます。終わったかどうかは get_plan_status で確認できます（数十秒以上あけて呼んでください）。',
+      'バックグラウンドで送信を続けています（数分かかることがあります）。進み具合は確認画面に出ます。終わると確認画面に「送信が終わりました」と出るので、利用者がそれを知らせるまで待ってください。get_plan_status を繰り返し呼んだり、待つためのコマンドを使ったりしないでください。',
     );
   }
   if (p.error) lines.push(`- ${p.error}`);

@@ -463,9 +463,16 @@ values rejected by the input pattern, batches of the first step) and
   the first trial, a 2,000-gene Reactome step (7 min 49 s) showed
   「送信できませんでした」 in the view, although the server finished and
   stored everything. While a plan runs, its file holds `progress`
-  (batches answered, written at most every 2 s). The view polls `get_plan`
-  every 3 s, shows the progress, and when the run ends gives the model
-  the `get_plan_status` text (`updateModelContext`). A plan left `running`
+  (batches answered, written at most every 2 s). Every view of the plan
+  polls `get_plan` every 3 s and shows the progress; only the view where
+  the user pressed 送信する gives the model the `get_plan_status` text
+  when the run ends (`updateModelContext`; it reaches the model at its
+  next turn, it does not start one). The `running` text asks the model to
+  wait for the user and not to poll: in a chat with a shell tool, the
+  model ran `sleep 45` / `sleep 240` / `sleep 180` between status calls
+  (2026-12-04), and every `get_plan_status` opens a view. Views opened by
+  `get_plan_status` (`structuredContent.view: "status"`) show only the
+  state and counts while the plan is running or done. A plan left `running`
   with a missing or stale lock (Claude Desktop quit) is turned into
   `partial` with a note on the next read (`reconcilePlan`: `get_plan`,
   `get_plan_status`, `list_work`, a new run); the send log gets a `run`

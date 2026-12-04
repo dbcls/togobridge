@@ -139,6 +139,14 @@ Fix: plans run in the background (specs §6.1). `run_plan` and
 `plan_fetch(execute=true)` return after at most 20 s; the view polls the
 plan and reports the end to the model.
 
+Checked with 0.0.4 (2,000 new genes): the Reactome step ran 7 min 38 s;
+`run_plan` returned 実行中 after 20 s and the view showed the progress, no
+error. The chat had a shell tool, and the model waited with `sleep` and
+called `get_plan_status` three times; each call opened another view, and
+at the end four views reported to the model at once. 0.0.5 reports only
+from the view that sent, keeps status views small, and asks the model to
+wait for the user.
+
 ## Reproduce
 
 ```bash

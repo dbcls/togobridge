@@ -155,7 +155,7 @@ export function registerPlanTools(server: McpServer): void {
       try {
         const p = await reconcilePlan(plan_id);
         if (!p) return respond('get_plan_status', '指定の計画が見つかりません。', { isError: true });
-        return respond('get_plan_status', planStatusText(p, await newColumnOf(p)), { structuredContent: { plan_id } });
+        return respond('get_plan_status', planStatusText(p, await newColumnOf(p)), { structuredContent: { plan_id, view: 'status' } });
       } catch (e) {
         return planError(e, 'get_plan_status');
       }
