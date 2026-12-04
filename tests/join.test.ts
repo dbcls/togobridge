@@ -342,8 +342,12 @@ describe('numeric summary, low support and the 10-fold check (example 1)', () =>
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(/書き出しました: (.+\.xlsx)/.exec(r.text)![1]!);
     const res = sheetRows(wb.getWorksheet('結果')!);
-    expect(res[0]).toEqual(['chembl_id', 'ic50_nM', 'fake_ic50_n', 'lit_ic50_median', 'lit_ic50_q25', 'lit_ic50_q75', 'lit_units', 'fake_ic50_status']);
-    expect(res[1]).toEqual(['CHEMBL101', 100, 6, 115, 102.5, 127.5, 'nM', 'あり']);
+    // summarize compared ic50_nM with fake_ic50 above, so the rows are marked.
+    expect(res[0]).toEqual(['chembl_id', 'ic50_nM', 'fake_ic50_n', 'lit_ic50_median', 'lit_ic50_q25', 'lit_ic50_q75', 'lit_units', 'fake_ic50_status', '文献値との比', '10倍以上の差']);
+    expect(res[1]).toEqual(['CHEMBL101', 100, 6, 115, 102.5, 127.5, 'nM', 'あり', 0.8696]);
+    expect(res.filter((x) => x[9] === 'はい').map((x) => x[0])).toEqual(['CHEMBL102', 'CHEMBL102']);
+    // A failed comparison (unknown column) did not replace the saved one.
+    expect(r.text).not.toContain('CHEMBL');
   });
 });
 
