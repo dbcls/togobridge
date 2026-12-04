@@ -36,6 +36,8 @@ export type SendLogRecord =
       steps?: Array<{ endpoint: string; query_sha256: string; query_template?: string; route?: [string, string] }>;
       state?: string;
       counts?: Record<string, unknown>;
+      /** The run's process stopped before the end (found by reconcilePlan). */
+      interrupted?: boolean;
     }
   | {
       type: 'batch';

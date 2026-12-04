@@ -15,8 +15,8 @@ import { z } from 'zod';
 
 import { derivedColumns, sourceValues } from '../join/join.js';
 import { bundleResolutions, findOperation, recipeRunnable } from '../ops/registry.js';
-import { PLAN_ID_RE, PlanError, buildPlan, listPlans, readPlan, type Plan } from '../plan/plan.js';
-import { discardPlan, executePlan } from '../plan/run.js';
+import { PLAN_ID_RE, PlanError, buildPlan, listPlans, type Plan } from '../plan/plan.js';
+import { discardPlan, reconcilePlan, startPlan } from '../plan/run.js';
 import { loadBundle } from '../recipes/loader.js';
 import type { Bundle } from '../recipes/types.js';
 import { loadSettings } from '../settings.js';
@@ -131,8 +131,8 @@ export function registerPlanTools(server: McpServer): void {
           if (settings.confirmBeforeSend) {
             return respond(tool, `${planCreatedText(plan, true)}\n（送信前の確認が有効なため、execute は使えません。）`, { structuredContent: sc });
           }
-          const done = await executePlan(plan.id);
-          return respond(tool, `送信前の確認を省略する設定のため、そのまま実行しました。\n${planStatusText(done, await newColumnOf(done))}`, { structuredContent: sc });
+          const { plan: p } = await startPlan(plan.id);
+          return respond(tool, `送信前の確認を省略する設定のため、そのまま実行しました。\n${planStatusText(p, await newColumnOf(p))}`, { structuredContent: sc });
         }
         return respond(tool, planCreatedText(plan, settings.confirmBeforeSend), { structuredContent: sc });
       } catch (e) {
@@ -153,7 +153,7 @@ export function registerPlanTools(server: McpServer): void {
     },
     async ({ plan_id }) => {
       try {
-        const p = await readPlan(plan_id);
+        const p = await reconcilePlan(plan_id);
         if (!p) return respond('get_plan_status', '指定の計画が見つかりません。', { isError: true });
         return respond('get_plan_status', planStatusText(p, await newColumnOf(p)), { structuredContent: { plan_id } });
       } catch (e) {
@@ -173,7 +173,7 @@ export function registerPlanTools(server: McpServer): void {
       _meta: { ui: { resourceUri: viewUri('confirm'), visibility: ['app'] } },
     },
     async ({ plan_id }) => {
-      const p = await readPlan(plan_id);
+      const p = await reconcilePlan(plan_id);
       if (!p) return app('unknown plan', true);
       return app(JSON.stringify({ plan: p, confirm_before_send: loadSettings().confirmBeforeSend }));
     },
@@ -192,8 +192,8 @@ export function registerPlanTools(server: McpServer): void {
     },
     async ({ plan_id }) => {
       try {
-        const done = await executePlan(plan_id);
-        return respond('run_plan', planStatusText(done, await newColumnOf(done)));
+        const { plan: p } = await startPlan(plan_id);
+        return respond('run_plan', planStatusText(p, await newColumnOf(p)));
       } catch (e) {
         return planError(e, 'run_plan');
       }

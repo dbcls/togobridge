@@ -22,10 +22,22 @@ import { loadBundle } from '../recipes/loader.js';
 import { loadSettings } from '../settings.js';
 import { VERSION } from '../version.js';
 import { getStoreDir } from '../workspace.js';
-import { acquireRunLock, itemsSha256, listPlans, readPlan, writePlan, PlanError, type Plan } from './plan.js';
+import { acquireRunLock, itemsSha256, listPlans, readPlan, writePlan, PlanError, RUN_LOCK_HEARTBEAT_MS, type Plan, type RunLock } from './plan.js';
+import type { Operation } from '../ops/types.js';
 import { appendSendLog } from './sendlog.js';
 
 export const DEFAULT_RUN_DEADLINE_MS = 10 * 60_000;
+
+/**
+ * How long `startPlan` waits for a run before returning while it goes on
+ * in the background. Below any host's tool-call timeout (the MCP SDK
+ * client gives up after 60 s; docs/measurements.md). Tests lower it with
+ * TOGOBRIDGE_RUN_WAIT_MS.
+ */
+export const DEFAULT_RUN_WAIT_MS = 20_000;
+
+/** Write the plan's progress at most this often while it runs. */
+const PROGRESS_WRITE_MS = 2_000;
 
 export interface RunOptions {
   /** For tests: a client with injected fetch/sleep. */
@@ -35,12 +47,24 @@ export interface RunOptions {
 
 const RUNNABLE = new Set(['planned', 'partial', 'failed']);
 
-export async function executePlan(id: string, opts: RunOptions = {}): Promise<Plan> {
-  const first = await readPlan(id);
+function runWaitMs(): number {
+  const v = Number(process.env['TOGOBRIDGE_RUN_WAIT_MS']);
+  return Number.isFinite(v) && v >= 0 ? v : DEFAULT_RUN_WAIT_MS;
+}
+
+/**
+ * Check a plan and mark it running, holding its run lock. Returns the rest
+ * of the run, which releases the lock when it ends; on a refusal the lock
+ * is released here.
+ */
+async function beginRun(id: string, opts: RunOptions): Promise<() => Promise<Plan>> {
+  const first = await reconcilePlan(id);
   if (!first) throw new PlanError('指定の計画が見つかりません。');
+  if (first.state === 'running') throw new PlanError('この計画はすでに実行中です。');
   if (!RUNNABLE.has(first.state)) throw new PlanError(`この計画は実行できません（状態: ${first.state}）。`);
-  const release = await acquireRunLock(id);
-  if (!release) throw new PlanError('この計画はすでに実行中です。');
+  const lock = await acquireRunLock(id);
+  if (!lock) throw new PlanError('この計画はすでに実行中です。');
+  let handedOver = false;
   try {
     // Re-read under the lock: another process may have run it meanwhile.
     const plan = await readPlan(id);
@@ -67,6 +91,8 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
 
     plan.state = 'running';
     plan.approved_at ??= new Date().toISOString();
+    plan.progress = { batches_done: 0 };
+    delete plan.error;
     await writePlan(plan);
 
     const opRef = { id: plan.op.id, version: plan.op.version, sha256: plan.op.sha256 };
@@ -85,6 +111,27 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
       })),
     });
 
+    handedOver = true;
+    return () => finishRun(plan, op, items, client, opts, lock, opRef, ref);
+  } finally {
+    if (!handedOver) lock.release();
+  }
+}
+
+async function finishRun(
+  plan: Plan,
+  op: Operation,
+  items: string[],
+  client: HttpClient,
+  opts: RunOptions,
+  lock: RunLock,
+  opRef: { id: string; version: number; sha256: string },
+  ref: { togomcp_ref?: string },
+): Promise<Plan> {
+  const heartbeat = setInterval(() => lock.touch(), RUN_LOCK_HEARTBEAT_MS);
+  heartbeat.unref();
+  try {
+    let lastWrite = Date.now();
     let res: OpRunResult;
     try {
       res = await runOperation({
@@ -94,8 +141,9 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
         storeRoot: await getStoreDir(),
         client,
         deadline: Date.now() + (opts.deadlineMs ?? DEFAULT_RUN_DEADLINE_MS),
-        onBatch: (stepIndex, b) =>
-          appendSendLog({
+        onBatch: async (stepIndex, b) => {
+          lock.touch();
+          await appendSendLog({
             type: 'batch',
             plan_id: plan.id,
             op: opRef,
@@ -112,11 +160,18 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
             n_rows: b.n_rows,
             ...(b.http_status !== undefined ? { http_status: b.http_status } : {}),
             ...(b.error_kind !== undefined ? { error_kind: b.error_kind } : {}),
-          }),
+          });
+          plan.progress = { batches_done: (plan.progress?.batches_done ?? 0) + 1 };
+          if (Date.now() - lastWrite >= PROGRESS_WRITE_MS) {
+            lastWrite = Date.now();
+            await writePlan(plan);
+          }
+        },
       });
     } catch (e) {
       plan.state = 'failed';
       plan.error = '実行中に予期しないエラーが起きました。';
+      delete plan.progress;
       await writePlan(plan);
       await appendSendLog({ type: 'run', event: 'end', plan_id: plan.id, op: opRef, state: 'failed' });
       throw e;
@@ -146,7 +201,9 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
       n_rows: nRows,
       n_batches_sent: batches.filter((b) => b.status === 'ok').length,
       n_batches_failed: batches.filter((b) => b.status !== 'ok').length,
-      n_batches_empty: batches.filter((b) => b.status === 'ok' && b.n_rows === 0).length,
+      // A one-item request with no answer is that item's "not found" (an HGNC
+      // lookup); only a multi-item batch with nothing at all is suspicious.
+      n_batches_empty: batches.filter((b) => b.status === 'ok' && b.n_rows === 0 && b.items.length > 1).length,
       unmatched_rows: res.unmatched_rows,
       per_step: res.steps.map((s) => ({
         n_items: s.cached.length + s.fetched.length + s.pending.length,
@@ -162,18 +219,79 @@ export async function executePlan(id: string, opts: RunOptions = {}): Promise<Pl
     // The item list leaves the plan file once it has been executed (§6.6).
     delete plan.items;
     delete plan.rejected;
+    delete plan.progress;
     await writePlan(plan);
     await appendSendLog({ type: 'run', event: 'end', plan_id: plan.id, op: opRef, state: plan.state, counts: { ...plan.result } });
     return plan;
   } finally {
-    release();
+    clearInterval(heartbeat);
+    lock.release();
+  }
+}
+
+/** Run a plan to the end (tests, scripts). */
+export async function executePlan(id: string, opts: RunOptions = {}): Promise<Plan> {
+  const finish = await beginRun(id, opts);
+  return finish();
+}
+
+/**
+ * Start a plan and wait for it at most `waitMs` (default
+ * DEFAULT_RUN_WAIT_MS). A run that takes longer goes on in this process in
+ * the background; the returned plan is then `running`, and the view and
+ * `get_plan_status` follow it from the plan file. Refusals are thrown
+ * before anything is sent.
+ */
+export async function startPlan(id: string, opts: RunOptions & { waitMs?: number } = {}): Promise<{ plan: Plan; finished: boolean }> {
+  const finish = await beginRun(id, opts);
+  const run = finish();
+  // A background run has no caller left to report to; its plan says failed.
+  run.catch((e: unknown) => console.error(`[TogoBridge] background run of ${id} failed:`, e));
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<null>((r) => {
+    timer = setTimeout(() => r(null), opts.waitMs ?? runWaitMs());
+  });
+  try {
+    const done = await Promise.race([run, waited]);
+    if (done) return { plan: done, finished: true };
+  } finally {
+    clearTimeout(timer);
+  }
+  const plan = await readPlan(id);
+  if (!plan) throw new PlanError('指定の計画が見つかりません。');
+  return { plan, finished: false };
+}
+
+/**
+ * Read a plan; a plan left `running` by a process that is gone (its run
+ * lock is missing or stale) becomes `partial`, so that the user can send
+ * it again. Only steps that finished before it stopped are in the cache
+ * (a step writes its cache rows at its end, specs §8); the rest is sent
+ * again.
+ */
+export async function reconcilePlan(id: string): Promise<Plan | null> {
+  const plan = await readPlan(id);
+  if (!plan || plan.state !== 'running') return plan;
+  const lock = await acquireRunLock(id);
+  if (!lock) return plan; // its process is alive
+  try {
+    const p = await readPlan(id);
+    if (!p || p.state !== 'running') return p;
+    p.state = 'partial';
+    p.error = '送信が途中で止まりました（TogoBridge が終了したなど）。';
+    delete p.progress;
+    await writePlan(p);
+    await appendSendLog({ type: 'run', event: 'end', plan_id: p.id, op: { id: p.op.id, version: p.op.version, sha256: p.op.sha256 }, state: 'partial', interrupted: true });
+    return p;
+  } finally {
+    lock.release();
   }
 }
 
 /** Discard a plan that has not run: its item list is deleted. */
 export async function discardPlan(id: string): Promise<Plan> {
-  const release = await acquireRunLock(id);
-  if (!release) throw new PlanError('この計画は実行中のため取り消せません。');
+  const lock = await acquireRunLock(id);
+  if (!lock) throw new PlanError('この計画は実行中のため取り消せません。');
   try {
     const plan = await readPlan(id);
     if (!plan) throw new PlanError('指定の計画が見つかりません。');
@@ -194,6 +312,6 @@ export async function discardPlan(id: string): Promise<Plan> {
     });
     return plan;
   } finally {
-    release();
+    lock.release();
   }
 }

@@ -105,6 +105,12 @@ export function planStatusText(p: Plan, newColumn?: string): string {
     if ((r.n_batches_empty ?? 0) > 0) lines.push(`- 注意: 結果が1行もなかった送信が ${r.n_batches_empty}回あります（問い合わせが合っていない可能性があります）。`);
     if (r.unmatched_rows > 0) lines.push(`- 注意: 項目に対応づけられなかった行が ${r.unmatched_rows}行あり、除きました。`);
   }
+  if (p.state === 'running') {
+    lines.push(
+      `- 送信 ${p.progress?.batches_done ?? 0}回済み${(p.progress?.batches_done ?? 0) <= c.n_batches ? `（予定 ${c.n_batches}回）` : ''}`,
+      'バックグラウンドで送信を続けています。確認画面に進み具合が出ます。終わったかどうかは get_plan_status で確認できます（数十秒以上あけて呼んでください）。',
+    );
+  }
   if (p.error) lines.push(`- ${p.error}`);
   if (p.state === 'partial' || p.state === 'failed') lines.push('未取得の分は、確認画面の「未取得の分を再送信」で送り直せます（取得済みの分は送りません）。');
   if (p.state === 'planned') lines.push('利用者が確認画面で「送信する」を押すのを待っています。');

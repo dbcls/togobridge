@@ -219,6 +219,8 @@ describe('gene symbol → HGNC ID → UniProt → GO terms', () => {
     expect(r.text).toContain('結果なし 1件');
     expect(r.text).toContain('1段目 3/7件、2段目 3/4件');
     expect(r.text).toContain('新しい列 hgnc_id（HGNC ID）');
+    // NOTAGENE's one-symbol HGNC request returns nothing: that is "not found", not a suspicious empty batch.
+    expect(r.text).not.toContain('結果が1行もなかった');
 
     expect(hits.togoid).toHaveLength(1);
     expect(hits.togoid[0]!.sort()).toEqual(['CAP', 'EGFR', 'ERBB', 'NOTAGENE', 'TP53', 'egfr', 'p53'].sort());

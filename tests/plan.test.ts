@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -46,7 +46,9 @@ beforeAll(async () => {
           label: { type: 'literal', value: 'protein binding' },
         }));
       res.setHeader('Content-Type', 'application/sparql-results+json');
-      res.end(JSON.stringify({ head: { vars: ['protein', 'goTerm', 'label'] }, results: { bindings } }));
+      const send = () => res.end(JSON.stringify({ head: { vars: ['protein', 'goTerm', 'label'] }, results: { bindings } }));
+      if (req.url?.includes('slow')) setTimeout(send, 400);
+      else send();
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -262,6 +264,93 @@ describe('plans', () => {
       expect(hits).toBe(0);
     } finally {
       process.env['TOGOBRIDGE_ALLOWED_ENDPOINTS'] = '127.0.0.1';
+    }
+  });
+
+  it('goes on in the background when a run takes longer than the wait, and the view follows it', async () => {
+    const port = (server.address() as AddressInfo).port;
+    const before = process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'];
+    process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'] = `uniprot=http://127.0.0.1:${port}/slow`;
+    process.env['TOGOBRIDGE_RUN_WAIT_MS'] = '50';
+    try {
+      hits = 0;
+      const c = await connect();
+      const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+      const run = await call(c, 'run_plan', { plan_id: id });
+      expect(run.r.isError).toBeFalsy();
+      assertNoValues(run.text);
+      expect(run.text).toContain('実行中');
+      expect(run.text).toContain('バックグラウンド');
+      expect((await readPlan(id))?.state).toBe('running');
+
+      // A second click (or another process) cannot start it again.
+      const again = await call(c, 'run_plan', { plan_id: id });
+      expect(again.r.isError).toBe(true);
+      expect(again.text).toContain('実行中');
+      const status = await call(c, 'get_plan_status', { plan_id: id });
+      assertNoValues(status.text);
+      expect(status.text).toContain('実行中');
+
+      // The view polls get_plan until the run ends.
+      let plan: { state: string; progress?: unknown; items?: unknown } | undefined;
+      for (let i = 0; i < 50; i++) {
+        plan = JSON.parse((await call(c, 'get_plan', { plan_id: id })).text).plan;
+        if (plan?.state !== 'running') break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(plan?.state).toBe('done');
+      expect(plan?.progress).toBeUndefined();
+      expect(plan?.items).toBeUndefined();
+      expect(hits).toBe(1);
+      const end = await call(c, 'get_plan_status', { plan_id: id });
+      assertNoValues(end.text);
+      expect(end.text).toContain('完了');
+      expect(end.text).toContain('結果あり 29件');
+    } finally {
+      process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'] = before;
+      delete process.env['TOGOBRIDGE_RUN_WAIT_MS'];
+    }
+  });
+
+  it('turns a run whose process is gone into partial, and sends it again', async () => {
+    const port = (server.address() as AddressInfo).port;
+    const before = process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'];
+    process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'] = `uniprot=http://127.0.0.1:${port}/sparql4`;
+    try {
+      hits = 0;
+      const c = await connect();
+      const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+      const file = join(ws, 'plans', `${id}.json`);
+      const p0 = JSON.parse(readFileSync(file, 'utf8'));
+      p0.state = 'running';
+      p0.progress = { batches_done: 0 };
+      writeFileSync(file, JSON.stringify(p0));
+
+      // A fresh lock: its process is alive, so the plan stays running.
+      const lock = `${file}.lock`;
+      writeFileSync(lock, JSON.stringify({ pid: 1, at: new Date().toISOString() }));
+      expect((await call(c, 'get_plan_status', { plan_id: id })).text).toContain('実行中');
+      expect((await call(c, 'run_plan', { plan_id: id })).r.isError).toBe(true);
+
+      // Not touched for 10 minutes: the process is gone.
+      const old = new Date(Date.now() - 10 * 60_000);
+      utimesSync(lock, old, old);
+      const status = await call(c, 'get_plan_status', { plan_id: id });
+      assertNoValues(status.text);
+      expect(status.text).toContain('一部未取得');
+      expect(status.text).toContain('途中で止まりました');
+      const log = await readSendLog();
+      expect(log.find((x) => x.type === 'run' && x.plan_id === id && x.event === 'end')).toMatchObject({ state: 'partial', interrupted: true });
+
+      const work = await call(c, 'list_work', {});
+      assertNoValues(work.text);
+
+      const run = await call(c, 'run_plan', { plan_id: id });
+      expect(run.r.isError).toBeFalsy();
+      expect(run.text).toContain('完了');
+      expect(hits).toBe(1);
+    } finally {
+      process.env['TOGOBRIDGE_ENDPOINT_OVERRIDES'] = before;
     }
   });
 });

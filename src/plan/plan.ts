@@ -11,7 +11,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -82,6 +82,8 @@ export interface Plan {
   rejected?: string[];
   state: PlanState;
   approved_at?: string;
+  /** While running: batches answered so far (all steps). Removed when the run ends. */
+  progress?: { batches_done: number };
   result?: PlanResult;
   /** Short Japanese reason when state is failed. */
   error?: string;
@@ -196,21 +198,43 @@ export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
 
 // ---------------------------------------------------------------- run lock
 
-const RUN_LOCK_STALE_MS = 20 * 60_000;
+/**
+ * A run lock not touched for this long belongs to a process that is gone
+ * (Claude Desktop quit, crash). The running process touches its lock every
+ * RUN_LOCK_HEARTBEAT_MS, whatever its network calls are doing.
+ */
+export const RUN_LOCK_STALE_MS = 3 * 60_000;
+export const RUN_LOCK_HEARTBEAT_MS = 30_000;
+
+export interface RunLock {
+  release(): void;
+  /** Mark the lock as alive (updates its mtime). */
+  touch(): void;
+}
 
 /**
  * Exclusive lock for running one plan, so that two processes (or two
  * clicks) never send the same plan twice at once. Stale after
- * RUN_LOCK_STALE_MS (a crashed process).
+ * RUN_LOCK_STALE_MS without a touch.
  */
-export async function acquireRunLock(id: string): Promise<(() => void) | null> {
+export async function acquireRunLock(id: string): Promise<RunLock | null> {
   const path = `${await planPath(id)}.lock`;
   for (let i = 0; i < 2; i++) {
     try {
       const fd = openSync(path, 'wx');
       writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
       closeSync(fd);
-      return () => rmSync(path, { force: true });
+      return {
+        release: () => rmSync(path, { force: true }),
+        touch: () => {
+          try {
+            const now = new Date();
+            utimesSync(path, now, now);
+          } catch {
+            /* released meanwhile */
+          }
+        },
+      };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       try {

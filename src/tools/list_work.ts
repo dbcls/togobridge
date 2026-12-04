@@ -9,6 +9,7 @@ import { withRead } from '../db/store.js';
 import { quoteIdent } from '../table/ingest.js';
 import { readManifest } from '../table/manifest.js';
 import { listPlans, type Plan } from '../plan/plan.js';
+import { reconcilePlan } from '../plan/run.js';
 import { getStoreDir } from '../workspace.js';
 import { STATE_LABEL_JA } from './messages.js';
 import { respond } from './result.js';
@@ -70,7 +71,9 @@ export function registerListWork(server: McpServer): void {
       annotations: { readOnlyHint: true },
     },
     async () => {
-      const plans = formatPlans(await listPlans());
+      const all = await listPlans();
+      // A run whose process is gone shows as partial (and can be resent).
+      const plans = formatPlans(await Promise.all(all.map(async (p) => (p.state === 'running' ? ((await reconcilePlan(p.id)) ?? p) : p))));
       return respond('list_work', [formatTables(await listTables()), plans].filter((s) => s.length > 0).join('\n\n'));
     },
   );

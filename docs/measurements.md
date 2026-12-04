@@ -103,7 +103,7 @@ Definitions of the 7 model-visible tools: 5.2 KB (in context for the whole conve
    0.85 GB for example 2 at 5,000 genes (DuckDB-WASM holding the expanded
    tables). The workspace grows to 45 MB. Worth watching on 8 GB machines.
 
-## Open issue: tool calls longer than the host's timeout
+## Tool calls longer than the host's timeout (fixed 2026-12-04)
 
 The MCP TypeScript SDK client gives up on a request after **60 s** unless
 the caller sets another timeout or the server sends progress
@@ -126,6 +126,18 @@ longer than 60 s. Possible fixes, to choose after that check:
   rest pending for the next call;
 - send progress notifications while a plan runs (helps only if the host
   resets its timeout on progress).
+
+Checked in Claude Desktop 0.0.3 on macOS (2026-12-04), 2,000 genes not
+queried before (`deg_2000_fresh`): the Reactome step ran 7 min 49 s (41
+batches, all ok). The view showed 「送信できませんでした」 while the server
+carried on; the message went away when the view was rebuilt and read the
+plan again. The model learnt of the end only when asked. A first run on
+the 2,000 genes of the measurement set took 14 s: RDF Portal answered 40 of
+41 batches from its own cache.
+
+Fix: plans run in the background (specs §6.1). `run_plan` and
+`plan_fetch(execute=true)` return after at most 20 s; the view polls the
+plan and reports the end to the model.
 
 ## Reproduce
 
