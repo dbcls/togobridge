@@ -257,5 +257,7 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   in `src/plan/run.ts`, heartbeat on the run lock, view polls `get_plan`;
   specs §6.1). Tests in `tests/plan.test.ts`. Not yet checked by eye in
   Claude Desktop.
+- [ ] User guide in Japanese (handoff §4.7): draft in `docs/user_guide.md`
+  (2026-12-04); screenshots and a Windows 11 pass still to do.
 - [ ] Gene-list summary for example 3 (specs §5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
