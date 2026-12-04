@@ -243,6 +243,18 @@ describe('join, summarize, export (list recipe)', () => {
     expect(Buffer.byteLength(r.text, 'utf8')).toBeLessThan(MODEL_RESULT_MAX_BYTES);
   });
 
+  it('judges outliers on a log scale when values span orders of magnitude (p-values)', async () => {
+    // 40 adjusted p-values from 1e-12 to 0.5, log-uniform: on the linear scale the
+    // upper tail would be flagged; on log10 none is an outlier.
+    const lines = ['protein,padj'];
+    for (let i = 0; i < 40; i++) lines.push(`Q1ZP${String(i).padStart(2, '0')},${(10 ** (-12 + (i * 11.7) / 39)).toPrecision(3)}`);
+    writeFileSync(join(data, 'pv.csv'), lines.join('\n') + '\n');
+    await openTable(join(data, 'pv.csv'));
+    await confirm('pv', 'protein', 'uniprot', ['padj']);
+    const r = await call(await connect(), 'summarize', { table: 'pv' });
+    expect(r.text).toContain('外れ値 0件（値の幅が大きいため対数で判定）');
+  });
+
   it('exports xlsx with result, unresolved, send log and provenance sheets', async () => {
     const c = await connect();
     const r = await call(c, 'export', { table: 'deg' });
@@ -359,7 +371,7 @@ describe('summary text budget', async () => {
       n_rows: 5000,
       measurements: Array.from({ length: 40 }, (_, i) => ({
         column: `measurement_column_with_a_rather_long_name_${i}`,
-        n_numeric: 5000, n_non_numeric: 0, n_missing: 0, median: 1.23, q25: 0.5, q75: 2.5, n_outliers: 12,
+        n_numeric: 5000, n_non_numeric: 0, n_missing: 0, median: 1.23, q25: 0.5, q75: 2.5, n_outliers: 12, outlier_scale: 'linear',
       })),
       plans: Array.from({ length: 20 }, (_, i) => ({
         plan_id: `p20261201-000000-${String(i).padStart(6, '0')}`, recipe_id: `recipe_with_long_id_${i}`, column: 'protein', state: 'partial',

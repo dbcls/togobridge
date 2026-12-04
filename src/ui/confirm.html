@@ -105,6 +105,7 @@
 
   const POLL_MS = 3000;
   let pollTimer = null;
+  let sawRunning = false; // the last load() saw the plan running
   let watching = false; // this view started the run (送信する), and reports its end to the model
   let statusView = false; // opened by get_plan_status, not by plan_fetch
 
@@ -121,7 +122,11 @@
     } else if (watching) {
       watching = false;
       await finished();
+    } else if (sawRunning) {
+      // Another view started the run and reports its end to the model; here, only clear the running text.
+      $('status').textContent = '送信が終わりました。';
     }
+    sawRunning = plan.state === 'running';
     return plan;
   }
 

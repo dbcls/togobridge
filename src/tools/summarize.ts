@@ -76,6 +76,7 @@ export function registerSummarize(server: McpServer): void {
     {
       title: '結果の書き出し',
       description:
+        '利用者が書き出しを頼んだときに呼びます。先に summarize で点検してください。' +
         '表と取得結果を、作業用フォルダの exports に書き出します。xlsx には「結果」「未解決」「送信記録」「処理の来歴」のシートが入ります。csv は「結果」だけです。' +
         'summarize で compare を指定していれば、結果に文献値との比と、10倍以上離れた行の印の列を加えます。' +
         '返すのはファイルの場所とシートの行数だけです。個々の値は、利用者がファイルを開いて確認します。',

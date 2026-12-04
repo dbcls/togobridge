@@ -17,15 +17,45 @@
 
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 
 let _workspaceDir: string | null = null;
+
+/**
+ * Expands the workspace setting into an absolute path.
+ *
+ * Claude Desktop substitutes MCPB variables in a `user_config` default only
+ * while the setting is unsaved: once the user presses 保存 in the settings
+ * dialog, the literal `${HOME}/TogoBridge` is stored and passed through
+ * unchanged (macOS, 2026-12-04). So expand the MCPB path variables here.
+ * A relative path is taken from the home folder (the server's cwd is `/`).
+ */
+export function expandWorkspacePath(raw: string | undefined, home: string = homedir()): string {
+  const value = raw?.trim() ?? '';
+  if (value === '' || value.startsWith('${user_config.')) return join(home, 'TogoBridge');
+  const vars: Record<string, string> = {
+    HOME: home,
+    DOCUMENTS: join(home, 'Documents'),
+    DESKTOP: join(home, 'Desktop'),
+    DOWNLOADS: join(home, 'Downloads'),
+    '/': sep,
+    pathSeparator: sep,
+  };
+  let path = value.replace(/\$\{([^}]*)\}/g, (whole, name: string) => {
+    const v = vars[name];
+    if (v === undefined) {
+      throw new Error(`作業用フォルダの設定 ${value} を解釈できません（${whole}）。拡張機能の設定で、作業用フォルダを「参照」で選び直してください。`);
+    }
+    return v;
+  });
+  if (path === '~' || path.startsWith('~/') || path.startsWith('~\\')) path = join(home, path.slice(1));
+  return isAbsolute(path) ? resolve(path) : resolve(home, path);
+}
 
 /** Returns the absolute path to the workspace directory, creating it if needed. */
 export async function getWorkspaceDir(): Promise<string> {
   if (_workspaceDir) return _workspaceDir;
-  const fromEnv = process.env['TOGOBRIDGE_WORKSPACE'];
-  const dir = resolve(fromEnv && fromEnv.length > 0 ? fromEnv : join(homedir(), 'TogoBridge'));
+  const dir = expandWorkspacePath(process.env['TOGOBRIDGE_WORKSPACE']);
   await mkdir(dir, { recursive: true });
   _workspaceDir = dir;
   return dir;

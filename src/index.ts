@@ -15,6 +15,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAllTools } from './tools/index.js';
+import { expandWorkspacePath } from './workspace.js';
 
 // Surface anything that would otherwise vanish silently. Without these,
 // a thrown error during initialize handling can kill the process with no
@@ -30,6 +31,11 @@ async function main(): Promise<void> {
   console.error('[TogoBridge] startup begin');
   console.error(`[TogoBridge] node=${process.version} platform=${process.platform} arch=${process.arch}`);
   console.error(`[TogoBridge] cwd=${process.cwd()} workspace=${process.env['TOGOBRIDGE_WORKSPACE'] ?? '(unset)'}`);
+  try {
+    console.error(`[TogoBridge] workspace (expanded)=${expandWorkspacePath(process.env['TOGOBRIDGE_WORKSPACE'])}`);
+  } catch (e) {
+    console.error(`[TogoBridge] workspace setting: ${(e as Error).message}`);
+  }
 
   const server = new McpServer({
     name: 'togobridge',

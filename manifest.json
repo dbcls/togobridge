@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "togobridge",
   "display_name": "TogoBridge",
-  "version": "0.0.5",
+  "version": "0.0.8",
   "description": "手元の Excel / CSV の表に、RDF Portal などの公共データを結合します。表の値は手元から出しません。",
-  "long_description": "TogoBridge reads a researcher's own Excel/CSV/TSV table on this computer, fetches public attributes (ChEMBL, UniProt, Reactome, TogoVar via RDF Portal and related services) after the user confirms what will be sent, joins them locally in DuckDB, and returns only short summaries to Claude. Trial version for DBCLS.",
+  "long_description": "手元の Excel / CSV / TSV の表を、このコンピュータの上で読み込みます。送る内容（ID や名称の一覧と送信先）を利用者が確認画面で確かめてから、RDF Portal などの公共データ（ChEMBL、UniProt、Reactome、TogoVar など）を取得し、手元の DuckDB で表に結合します。Claude には列名、件数、割合などの短い要約だけを返し、表の値は渡しません。DBCLS 向けの試行版です。",
   "author": {
     "name": "Anima Machina G.K. for DBCLS"
   },
@@ -28,11 +28,51 @@
   "tools": [
     {
       "name": "open_table",
-      "description": "手元の Excel / CSV / TSV を読み込み、列の役割を判定して確認画面を開きます（値はモデルに返しません）。"
+      "description": "手元の Excel / CSV / TSV を読み込み、列の役割を判定して列の確認画面を開きます（値は Claude に返しません）。"
     },
     {
       "name": "list_work",
-      "description": "作業中の表の名前、行数、列の役割が確定済みかを返します。"
+      "description": "作業中の表、列の役割が確定済みか、送信計画とその状態を返します。"
+    },
+    {
+      "name": "list_recipes",
+      "description": "取得できる公共データ（レシピ）と ID の変換の一覧を返します。"
+    },
+    {
+      "name": "plan_fetch",
+      "description": "送信の計画を作り、送信の確認画面を開きます。この道具自体は何も送りません。"
+    },
+    {
+      "name": "get_plan_status",
+      "description": "送信計画の状態と件数を返します。"
+    },
+    {
+      "name": "summarize",
+      "description": "結合した結果の件数、割合、統計、注意点を返します。"
+    },
+    {
+      "name": "export",
+      "description": "結果を Excel / CSV に書き出します（結果、未解決、送信記録、処理の来歴）。"
+    },
+    {
+      "name": "get_columns",
+      "description": "（確認画面専用）列の確認画面に列と値の例を表示します。"
+    },
+    {
+      "name": "set_column_roles",
+      "description": "（確認画面専用）利用者が確定した列の役割を保存します。"
+    },
+    {
+      "name": "get_plan",
+      "description": "（確認画面専用）送信の確認画面に送信先、送信する項目、問い合わせを表示します。"
+    },
+    {
+      "name": "run_plan",
+      "description": "（確認画面専用）利用者が「送信する」を押したときだけ、計画どおりに送信します。"
+    },
+    {
+      "name": "discard_plan",
+      "description": "（確認画面専用）利用者が「送信しない」を押したとき、計画を取り消します。"
     }
   ],
   "user_config": {
