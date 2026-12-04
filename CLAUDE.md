@@ -192,6 +192,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   fails. Export to a sibling temp dir and swap with rename.
 - **Import DuckDB-WASM lazily** (dynamic import inside `loadModule()`), or a
   failed WASM load kills the server before `initialize`.
+- **`${HOME}` in a `user_config` default is stored literally** once the
+  user presses 保存 in Claude Desktop's settings dialog, and reaches the
+  server unexpanded (macOS, 2026-12-04). `src/workspace.ts` expands the
+  MCPB path variables itself. The manifest's `tools` list is what the
+  install screen shows; keep it in step with the registered tools.
 - **Windows**: double-clicking `.mcpb` did not install in the prototype's
   tests; install from Claude Desktop's extension settings.
 - **XLSX via the DuckDB `excel` extension is unverified under WASM in
@@ -257,7 +262,14 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   in `src/plan/run.ts`, heartbeat on the run lock, view polls `get_plan`;
   specs §6.1). Tests in `tests/plan.test.ts`. Not yet checked by eye in
   Claude Desktop.
+- [x] Claude Desktop check with the user (macOS, 2026-12-04, 0.0.6–0.0.7):
+  install, column view, send view, background runs, compact status view,
+  one end notice, 10-fold comparison in the export; no table values in
+  model text (send log). Fixes in 0.0.7/0.0.8 (`${HOME}`, manifest tools,
+  export only on request, caseless wording, replicate → 分類, log-scale
+  outliers, stale running text).
 - [ ] User guide in Japanese (handoff §4.7): draft in `docs/user_guide.md`
-  (2026-12-04); screenshots and a Windows 11 pass still to do.
+  with macOS screenshots (`docs/images/`); the full send view while
+  running and a Windows 11 pass still to do.
 - [ ] Gene-list summary for example 3 (specs §5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
