@@ -32,6 +32,8 @@ export interface MeasurementSummary {
   q25: number | null;
   q75: number | null;
   n_outliers: number | null;
+  /** Scale of the Tukey fences: log10 when all values are positive and span three or more orders of magnitude (p-values, IC50). */
+  outlier_scale: 'linear' | 'log10' | null;
 }
 
 export interface PlanSummary {
@@ -93,19 +95,27 @@ export function measurementSummary(con: Connection, table: string, column: strin
     else if (x === null || !Number.isFinite(x)) nonNumeric++;
     else xs.push(x);
   }
-  const s: MeasurementSummary = { column, n_numeric: xs.length, n_non_numeric: nonNumeric, n_missing: missing, median: null, q25: null, q75: null, n_outliers: null };
+  const s: MeasurementSummary = { column, n_numeric: xs.length, n_non_numeric: nonNumeric, n_missing: missing, median: null, q25: null, q75: null, n_outliers: null, outlier_scale: null };
   if (xs.length >= MIN_N_FOR_STATS) {
     xs.sort((a, b) => a - b);
-    const q = (p: number) => {
-      const pos = (xs.length - 1) * p;
+    const quantile = (a: number[], p: number) => {
+      const pos = (a.length - 1) * p;
       const lo = Math.floor(pos);
-      return xs[lo]! + (xs[Math.ceil(pos)]! - xs[lo]!) * (pos - lo);
+      return a[lo]! + (a[Math.ceil(pos)]! - a[lo]!) * (pos - lo);
     };
+    const q = (p: number) => quantile(xs, p);
     s.q25 = q(0.25);
     s.median = q(0.5);
     s.q75 = q(0.75);
-    const iqr = s.q75 - s.q25;
-    s.n_outliers = xs.filter((x) => x < s.q25! - 1.5 * iqr || x > s.q75! + 1.5 * iqr).length;
+    // Tukey fences (1.5 IQR). On values spanning orders of magnitude the linear
+    // fences flag most of the upper tail, so judge those on log10.
+    const log = xs[0]! > 0 && xs[xs.length - 1]! / xs[0]! >= 1000;
+    const ys = log ? xs.map((x) => Math.log10(x)) : xs;
+    const lo = quantile(ys, 0.25);
+    const hi = quantile(ys, 0.75);
+    const iqr = hi - lo;
+    s.n_outliers = ys.filter((y) => y < lo - 1.5 * iqr || y > hi + 1.5 * iqr).length;
+    s.outlier_scale = log ? 'log10' : 'linear';
   }
   return s;
 }
@@ -254,7 +264,7 @@ export function formatSummary(r: SummaryReport, lowSupport = DEFAULT_LOW_SUPPORT
   for (const sk of r.skipped) sections.push([`計画 ${sk.plan_id}: ${sk.reason}`]);
   for (const m of r.measurements) {
     let s = `測定値 ${short(m.column)}: 数値 ${m.n_numeric}、数値でない ${m.n_non_numeric}、空欄 ${m.n_missing}`;
-    s += m.median !== null ? `；中央値 ${fmt(m.median)}（四分位 ${fmt(m.q25)}〜${fmt(m.q75)}）、外れ値 ${m.n_outliers}件` : `；${MIN_N_FOR_STATS}件未満のため統計なし`;
+    s += m.median !== null ? `；中央値 ${fmt(m.median)}（四分位 ${fmt(m.q25)}〜${fmt(m.q75)}）、外れ値 ${m.n_outliers}件${m.outlier_scale === 'log10' ? '（値の幅が大きいため対数で判定）' : ''}` : `；${MIN_N_FOR_STATS}件未満のため統計なし`;
     sections.push([s]);
   }
   const tail = '個々の値と該当する行は、export で書き出したファイルで確認できます。';
