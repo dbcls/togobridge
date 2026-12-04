@@ -247,6 +247,7 @@ describe('compound name → ChEMBL ID → PubChem CID', () => {
     const r = await call(c, 'list_recipes', { kind: 'compound_name' });
     expect(r.text).toContain('resolve:compound_name');
     expect(r.text).not.toContain('recipe:compound_name');
+    expect(r.text).toContain('大文字小文字は区別しない');
     expect((await call(c, 'list_recipes', { kind: 'uniprot' })).text).not.toContain('compound_name');
   });
 

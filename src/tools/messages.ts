@@ -55,7 +55,8 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind,
   }
   for (const r of resolutions) {
     const out = 'expand' in r.output ? `、新しい列 ${r.output.columns[0]?.name ?? ''} から次の手順へ` : '';
-    lines.push(`名前の解決: resolve:${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列、完全一致のみ${out}）`);
+    const caseless = r.steps.some((s) => s.type === 'sparql' && s.bind.normalize === 'lowercase');
+    lines.push(`名前の解決: resolve:${r.id}: ${r.title_ja}（入力: ${KIND_LABEL_JA[r.input.kind]} の列、完全一致のみ${caseless ? '、大文字小文字は区別しない' : ''}${out}）`);
   }
   lines.push('次は plan_fetch(table, column, step) で送信計画を作ります。');
   return lines.join('\n');

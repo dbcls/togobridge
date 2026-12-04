@@ -19,7 +19,16 @@ describe('classifyColumn', () => {
   it('needs a column-name hint for integer identifiers', () => {
     expect(classifyColumn('Entrez Gene ID', rep(['1956', '7157', '5594']))).toMatchObject({ role: 'identifier', kind: 'ncbigene' });
     expect(classifyColumn('PubChem CID', rep(['2244', '3672']))).toMatchObject({ role: 'identifier', kind: 'pubchem_cid' });
-    expect(classifyColumn('replicate', rep(['1', '2', '3'])).role).toBe('measurement');
+    expect(classifyColumn('dose', rep(['1', '2', '3'])).role).toBe('measurement');
+  });
+
+  it('treats integer replicate, plate, well and batch numbers as categories', () => {
+    for (const name of ['replicate', 'Rep', 'plate_id', 'Plate No', 'well', 'batch', '反復']) {
+      expect(classifyColumn(name, rep(['1', '2', '3'])).role, name).toBe('categorical');
+    }
+    // Not integers, or named as a measurement: still measurements.
+    expect(classifyColumn('replicate', rep(['1.5', '2.25'])).role).toBe('measurement');
+    expect(classifyColumn('plate_count', rep(['1', '2', '3'])).role).toBe('measurement');
   });
 
   it('recognises gene symbols and compound names by column name', () => {

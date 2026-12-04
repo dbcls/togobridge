@@ -60,6 +60,10 @@ const NAME_HINTS: Array<{ kind: ColumnKind; hint: RegExp }> = [
   { kind: 'compound_name', hint: /(compound|drug|chemical|molecule|inhibitor|ligand|化合物|薬剤)/i },
 ];
 
+/** Integer columns that number replicates, plates, wells or batches are categories, not measurements. */
+const CATEGORICAL_HINT =
+  /(^|[\s_.-])(replicate|replicates|rep|plate|well|batch|lane|group|cohort)($|[\s_.-])|反復|プレート|バッチ|ウェル|群/i;
+
 const MEASUREMENT_HINT =
   /(ic50|ec50|gi50|ki|kd|fold|log2|logfc|(^|[\s_.-])fc($|[\s_.-])|p[\s_.-]*val|padj|q[\s_.-]*val|fdr|conc|activity|inhibition|percent|pct|%|score|expression|tpm|fpkm|rpkm|count|ratio|value|測定|濃度|阻害)/i;
 
@@ -155,6 +159,17 @@ export function classifyColumn(name: string, raw: ReadonlyArray<string | null | 
         };
       }
     }
+  }
+
+  // 2b. Integer-only columns named as replicate, plate, well or batch numbers.
+  if (integers === n && CATEGORICAL_HINT.test(name) && !MEASUREMENT_HINT.test(name)) {
+    return {
+      ...base,
+      role: 'categorical',
+      confidence: 'MEDIUM',
+      evidence: `すべて整数で、列名が反復・プレートなどの番号を示す（異なる値${distinct}件、${n}件中${missNote}）`,
+      samples,
+    };
   }
 
   if (numRatio >= 0.8) {
