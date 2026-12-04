@@ -251,7 +251,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] Measurements, 100–5,000 rows (handoff §4.7): `scripts/measure/`,
   `docs/measurements.md`. Model context stays at 4–7 KB; open issue: tool
   calls longer than the host's timeout (60 s in the SDK client).
-- [ ] Check in Claude Desktop how a tool call longer than 60 s ends
-  (`docs/measurements.md`), then fix.
+- [x] Tool calls longer than the host's timeout: checked in Claude Desktop
+  (macOS, a 7.8-minute Reactome step showed 「送信できませんでした」 while it
+  went on); plans now run in the background (`startPlan`, `reconcilePlan`
+  in `src/plan/run.ts`, heartbeat on the run lock, view polls `get_plan`;
+  specs §6.1). Tests in `tests/plan.test.ts`. Not yet checked by eye in
+  Claude Desktop.
 - [ ] Gene-list summary for example 3 (specs §5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

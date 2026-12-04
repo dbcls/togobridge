@@ -19,6 +19,9 @@
   .note { font-size: 12px; margin: 6px 0; }
   #status { margin: 8px 0; white-space: pre-wrap; }
   #error { color: #c33; white-space: pre-wrap; }
+  /* A status view (opened by get_plan_status) of a plan that is done or running: state and counts only. */
+  body.compact .full { display: none !important; }
+  body.compact h1 { display: none; }
 </style>
 </head>
 <body>
@@ -27,21 +30,21 @@
 <div id="body" hidden>
   <dl>
     <dt>状態</dt><dd id="state"></dd>
-    <dt>手順</dt><dd id="recipe"></dd>
-    <dt>送信先</dt><dd id="endpoint"></dd>
-    <dt>元の列</dt><dd id="source"></dd>
+    <dt class="full">手順</dt><dd id="recipe" class="full"></dd>
+    <dt class="full">送信先</dt><dd id="endpoint" class="full"></dd>
+    <dt class="full">元の列</dt><dd id="source" class="full"></dd>
     <dt>件数</dt><dd id="counts"></dd>
   </dl>
-  <div id="itemsBox">
+  <div id="itemsBox" class="full">
     <div class="note">送信する項目（この画面だけに表示。モデルには渡しません）:</div>
     <div class="items" id="items"></div>
   </div>
   <details id="rejectedBox" hidden><summary>形式が合わないため送らない値（<span id="nrej"></span>件）</summary><div class="items" id="rejected"></div></details>
-  <details id="queryBox"><summary>送信する問い合わせ（SPARQL）</summary>
+  <details id="queryBox" class="full"><summary>送信する問い合わせ（SPARQL）</summary>
     <div class="note muted">VALUES の行に、上の項目が分割ごとに入ります（例題の値はその位置を示すだけです）。</div>
     <pre id="query"></pre>
   </details>
-  <p class="note muted">送信の内容は、作業用フォルダの送信記録（sendlog/sendlog.jsonl）に残ります。</p>
+  <p class="note muted full">送信の内容は、作業用フォルダの送信記録（sendlog/sendlog.jsonl）に残ります。</p>
   <div><button id="send" disabled>送信する</button><button id="discard" disabled>送信しない</button></div>
 </div>
 <div id="status" class="muted"></div>
@@ -72,6 +75,10 @@
       const amb = r.n_ambiguous ?? 0;
       counts += `\n結果あり ${r.n_with_rows}件、結果なし ${c.n_items - r.n_pending - r.n_with_rows - amb}件、` + (amb ? `あいまい ${amb}件、` : '') + `未取得 ${r.n_pending}件`;
     }
+    if (plan.state === 'running') {
+      const n = plan.progress?.batches_done ?? 0;
+      counts += `\n送信 ${n}回済み` + (n <= c.n_batches ? `（予定 ${c.n_batches}回）` : '');
+    }
     $('counts').textContent = counts;
     $('counts').style.whiteSpace = 'pre-wrap';
 
@@ -96,28 +103,73 @@
     $('body').hidden = false;
   }
 
+  const POLL_MS = 3000;
+  let pollTimer = null;
+  let watching = false; // this view started the run (送信する), and reports its end to the model
+  let statusView = false; // opened by get_plan_status, not by plan_fetch
+
   async function load() {
     const r = await app.callServerTool({ name: 'get_plan', arguments: { plan_id: planId } });
     if (r.isError) throw new Error(textOf(r));
-    render(JSON.parse(textOf(r)).plan);
+    const plan = JSON.parse(textOf(r)).plan;
+    render(plan);
+    // Status views stay small unless the user has something to decide (send, resend, discard).
+    document.body.classList.toggle('compact', statusView && ['running', 'done', 'discarded'].includes(plan.state));
+    if (plan.state === 'running') {
+      $('status').textContent = '送信しています…（数分かかることがあります。この画面を閉じても送信は続きます）';
+      if (!pollTimer) pollTimer = setTimeout(poll, POLL_MS);
+    } else if (watching) {
+      watching = false;
+      await finished();
+    }
+    return plan;
+  }
+
+  async function poll() {
+    pollTimer = null;
+    try { await load(); } catch (e) { showError('計画を読み直せませんでした: ' + (e?.message ?? e)); pollTimer = setTimeout(poll, POLL_MS * 3); }
+  }
+
+  /** The run ended: say so here, and give the model the counts (the same text get_plan_status returns, logged by the server). */
+  async function finished() {
+    $('status').textContent = '送信が終わりました。チャットに戻って、続きを依頼してください。';
+    try {
+      const r = await app.callServerTool({ name: 'get_plan_status', arguments: { plan_id: planId } });
+      if (!r.isError) await app.updateModelContext({ content: [{ type: 'text', text: textOf(r) }] });
+    } catch { /* optional */ }
   }
 
   async function act(tool, busy) {
     $('send').disabled = true; $('discard').disabled = true;
     showError('');
     $('status').textContent = busy;
+    let failed = null;
+    const clickedAt = new Date().toISOString();
     try {
       const r = await app.callServerTool({ name: tool, arguments: { plan_id: planId } });
-      const text = textOf(r);
-      if (r.isError) throw new Error(text);
-      $('status').textContent = tool === 'run_plan' ? '送信が終わりました。チャットに戻って、続きを依頼してください。' : '取り消しました。何も送信していません。';
-      // Counts only (the server built this text with the same rules as any model-visible result).
-      try { await app.updateModelContext({ content: [{ type: 'text', text }] }); } catch { /* optional */ }
+      if (r.isError) throw new Error(textOf(r));
+      if (tool === 'run_plan') watching = true; // load() reports the end, now or after polling
+      else $('status').textContent = '取り消しました。何も送信していません。';
     } catch (e) {
-      $('status').textContent = '';
-      showError((tool === 'run_plan' ? '送信できませんでした: ' : '取り消せませんでした: ') + (e?.message ?? e));
+      failed = e;
     }
-    try { await load(); } catch (e) { showError('計画を読み直せませんでした: ' + (e?.message ?? e)); }
+    let plan = null;
+    try { plan = await load(); } catch (e) { showError('計画を読み直せませんでした: ' + (e?.message ?? e)); }
+    if (failed) {
+      if (tool === 'run_plan' && plan?.state === 'running') {
+        // The host stopped waiting, but the server goes on; this view reports the end.
+        watching = true;
+        showError('');
+        $('status').textContent = '応答が遅れましたが、送信は続いています。この画面に進み具合が出ます。';
+      } else if (tool === 'run_plan' && plan?.result?.finished_at > clickedAt) {
+        // The host stopped waiting, and the run has ended since.
+        showError('');
+        await finished();
+      } else {
+        $('status').textContent = '';
+        showError((tool === 'run_plan' ? '送信できませんでした: ' : '取り消せませんでした: ') + (failed?.message ?? failed));
+      }
+    }
   }
 
   $('send').onclick = () => act('run_plan', '送信しています…（件数によっては数分かかります）');
@@ -125,6 +177,7 @@
 
   app.ontoolresult = async (params) => {
     planId = params?.structuredContent?.plan_id ?? null;
+    statusView = params?.structuredContent?.view === 'status';
     if (!planId) { $('summary').textContent = '送信計画を作れませんでした。チャットのメッセージを確認してください。'; return; }
     try { await load(); } catch (e) { showError('計画を読み込めませんでした: ' + (e?.message ?? e)); }
   };

@@ -452,9 +452,33 @@ values rejected by the input pattern, batches of the first step) and
   recomputed from current settings, and refuses if the operation's sha256
   changed since planning. The destination must still be in
   `allowed_endpoints` at run time.
-- A per-plan run lock (`<id>.json.lock`, exclusive create, stale after
-  20 min) keeps two processes or two clicks from running one plan twice;
-  discarding takes the same lock.
+- A per-plan run lock (`<id>.json.lock`, exclusive create) keeps two
+  processes or two clicks from running one plan twice; discarding takes
+  the same lock. The running process touches the lock every 30 s and on
+  every batch; a lock not touched for 3 min is stale.
+- Runs go on in the background (2026-12-04). `run_plan` and
+  `plan_fetch(execute=true)` wait for the run at most 20 s, then return
+  the plan as `running` while the process that started it carries on.
+  Claude Desktop stops waiting for a tool call before a long run ends: in
+  the first trial, a 2,000-gene Reactome step (7 min 49 s) showed
+  「送信できませんでした」 in the view, although the server finished and
+  stored everything. While a plan runs, its file holds `progress`
+  (batches answered, written at most every 2 s). Every view of the plan
+  polls `get_plan` every 3 s and shows the progress; only the view where
+  the user pressed 送信する gives the model the `get_plan_status` text
+  when the run ends (`updateModelContext`; it reaches the model at its
+  next turn, it does not start one). The `running` text asks the model to
+  wait for the user and not to poll: in a chat with a shell tool, the
+  model ran `sleep 45` / `sleep 240` / `sleep 180` between status calls
+  (2026-12-04), and every `get_plan_status` opens a view. Views opened by
+  `get_plan_status` (`structuredContent.view: "status"`) show only the
+  state and counts while the plan is running or done. A plan left `running`
+  with a missing or stale lock (Claude Desktop quit) is turned into
+  `partial` with a note on the next read (`reconcilePlan`: `get_plan`,
+  `get_plan_status`, `list_work`, a new run); the send log gets a `run`
+  `end` entry with `interrupted: true`. Steps that finished before the
+  stop are cached; the rest is sent again. The 10-minute run deadline
+  stays.
 - Results stay in `_fetch_cache` (§8); each step's `cache_key` and
   `endpoint` locate them for the join (§9).
 - A step after the first is a fallback: it gets only the items for which
