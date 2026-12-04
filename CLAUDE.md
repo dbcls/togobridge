@@ -248,5 +248,10 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [x] `uniprot_reactome_pathways` (specs §5.3): `reactome/protein_pathway_list`
   (TogoMCP v2.36.0, `recipes/TOGOMCP_REF`), typed-literal `VALUES ?targetAcc`,
   keyed on `?stId`, direct pathways only. Tests in `tests/reactome.test.ts`.
+- [x] Measurements, 100–5,000 rows (handoff §4.7): `scripts/measure/`,
+  `docs/measurements.md`. Model context stays at 4–7 KB; open issue: tool
+  calls longer than the host's timeout (60 s in the SDK client).
+- [ ] Check in Claude Desktop how a tool call longer than 60 s ends
+  (`docs/measurements.md`), then fix.
 - [ ] Gene-list summary for example 3 (specs §5.4).
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
