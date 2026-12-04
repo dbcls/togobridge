@@ -9,12 +9,12 @@ import { z } from 'zod';
 
 import { DEFAULT_LOW_SUPPORT, SummarizeError, formatSummary, summarizeResult } from '../audit/summarize.js';
 import { withRead } from '../db/store.js';
-import { ExportError, exportTable } from '../export/export.js';
+import { ExportError, FOLD_FLAG_COLUMN, FOLD_RATIO_COLUMN, exportTable } from '../export/export.js';
 import { buildResult } from '../join/join.js';
 import { listPlans } from '../plan/plan.js';
 import { loadBundle } from '../recipes/loader.js';
 import { isMissing } from '../table/classify.js';
-import { readManifest } from '../table/manifest.js';
+import { readManifest, writeManifest } from '../table/manifest.js';
 import { getStoreDir } from '../workspace.js';
 import { respond } from './result.js';
 
@@ -56,7 +56,13 @@ export function registerSummarize(server: McpServer): void {
           const info = buildResult(con, table, plans, bundle);
           return summarizeResult(con, info, manifest, isMissing, { lowSupport: low, ...(compare ? { compare } : {}) });
         });
-        return respond(tool, formatSummary(report, low));
+        let text = formatSummary(report, low);
+        if (compare && manifest) {
+          // Remembered for export, which marks the rows (values stay in the file).
+          await writeManifest({ ...manifest, compare: { column: compare.column, recipe: compare.recipe } });
+          text += `\n書き出すと、結果シートに「${FOLD_RATIO_COLUMN}」と「${FOLD_FLAG_COLUMN}」の列が入ります（どの行かはファイルで確認します）。`;
+        }
+        return respond(tool, text);
       } catch (e) {
         if (e instanceof SummarizeError) return respond(tool, e.message, { isError: true });
         console.error('[TogoBridge] summarize failed:', e);
@@ -71,6 +77,7 @@ export function registerSummarize(server: McpServer): void {
       title: '結果の書き出し',
       description:
         '表と取得結果を、作業用フォルダの exports に書き出します。xlsx には「結果」「未解決」「送信記録」「処理の来歴」のシートが入ります。csv は「結果」だけです。' +
+        'summarize で compare を指定していれば、結果に文献値との比と、10倍以上離れた行の印の列を加えます。' +
         '返すのはファイルの場所とシートの行数だけです。個々の値は、利用者がファイルを開いて確認します。',
       inputSchema: { table: TABLE, format: z.enum(['xlsx', 'csv']).optional().describe('既定は xlsx') },
     },

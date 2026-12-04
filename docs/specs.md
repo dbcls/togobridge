@@ -297,9 +297,12 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
   found with TogoMCP `search_chembl_target`). Per molecule: n, median and
   quartiles of IC50 in nM, `ic50_nM_n_other_units` (values in other units,
   left out), and the molecule label. 200 molecules per batch (1.4 s against
-  EGFR). `summarize(compare={column, recipe})` then flags rows whose own
+  EGFR). `summarize(compare={column, recipe})` then counts rows whose own
   IC50 is 10-fold or more from the median (the user's column must be in
-  nM). A molecule with IC50 records but no values (e.g. "inactive") counts
+  nM), and saves the comparison in the table's manifest (`compare`).
+  `export` then adds 文献値との比 (user ÷ median, when both are positive)
+  and 10倍以上の差 (はい) to 結果, and a 比較 line with the count to
+  処理の来歴; the model gets the count only. A molecule with IC50 records but no values (e.g. "inactive") counts
   as あり with n = 0.
 
 ### 5.4 Functions (not recipes)

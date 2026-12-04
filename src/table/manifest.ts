@@ -41,6 +41,11 @@ export interface Manifest {
   confirmed: boolean;
   confirmed_at?: string;
   columns: ColumnEntry[];
+  /**
+   * The last comparison asked of summarize (the user's measurement column
+   * against a numeric_summary recipe's median); export marks its rows.
+   */
+  compare?: { column: string; recipe: string };
 }
 
 function pathFor(dir: string, table: string): string {

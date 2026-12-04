@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import ExcelJS from 'exceljs';
 
 import { withRead } from '../db/store.js';
+import { foldExprs, FOLD_FLAG, SummarizeError } from '../audit/summarize.js';
 import { buildResult, ITEM_STATUS, RESULT_TABLE, type ResultInfo } from '../join/join.js';
 import { listPlans, type Plan } from '../plan/plan.js';
 import { readSendLog, type LoggedRecord } from '../plan/sendlog.js';
@@ -75,11 +76,17 @@ function chunkItems(items: readonly string[]): string[] {
   return out;
 }
 
+/** Columns added to 結果 when summarize compared a column with literature values (manifest.compare). */
+export const FOLD_RATIO_COLUMN = '文献値との比';
+export const FOLD_FLAG_COLUMN = `${FOLD_FLAG}倍以上の差`;
+
 interface Collected {
   info: ResultInfo;
   columns: string[];
   rows: Cell[][];
   unresolved: Cell[][];
+  /** The comparison marked in 結果, or why it could not be. */
+  compare?: { column: string; recipe: string; median_column?: string; n_flagged?: number; skipped?: string };
 }
 
 async function collect(table: string, manifest: Manifest | null, plans: Plan[]): Promise<Collected> {
@@ -87,7 +94,28 @@ async function collect(table: string, manifest: Manifest | null, plans: Plan[]):
   const measurement = new Set((manifest?.columns ?? []).filter((c) => c.role === 'measurement').map((c) => c.name));
   return withRead(await getStoreDir(), (con) => {
     const info = buildResult(con, table, plans, bundle);
-    const res = con.query(`SELECT * FROM ${RESULT_TABLE}`);
+    let select = `SELECT * FROM ${RESULT_TABLE}`;
+    let compare: Collected['compare'];
+    if (manifest?.compare) {
+      const { column, recipe } = manifest.compare;
+      try {
+        const f = foldExprs(info, column, recipe);
+        const taken = new Set(info.base_columns.concat(info.joined.flatMap((j) => [j.n_column, j.status_column, ...j.columns.map((c) => c.name)])));
+        const name = (n: string) => {
+          let x = n;
+          for (let i = 2; taken.has(x); i++) x = `${n}_${i}`;
+          taken.add(x);
+          return x;
+        };
+        select = `SELECT *, round(${f.ratio}, 4) AS ${quoteIdent(name(FOLD_RATIO_COLUMN))}, CASE WHEN ${f.flagged} THEN 'はい' END AS ${quoteIdent(name(FOLD_FLAG_COLUMN))} FROM ${RESULT_TABLE}`;
+        const n = con.query(`SELECT COUNT(*) FILTER (WHERE ${f.flagged}) AS n FROM ${RESULT_TABLE}`).toArray()[0]?.toJSON()['n'];
+        compare = { column, recipe, median_column: f.median_column, n_flagged: Number(n ?? 0) };
+      } catch (e) {
+        if (!(e instanceof SummarizeError)) throw e;
+        compare = { column, recipe, skipped: e.message };
+      }
+    }
+    const res = con.query(select);
     const columns = res.schema.fields.map((f: { name: string }) => f.name);
     const rows = res.toArray().map((r: { toJSON(): Record<string, unknown> }) => {
       const o = r.toJSON();
@@ -115,7 +143,7 @@ async function collect(table: string, manifest: Manifest | null, plans: Plan[]):
         unresolved.push([jp.op.id, jp.plan.source.column, o.v, o.s, Number(o.n), o.cand ?? null, jp.plan.id]);
       }
     }
-    return { info, columns, rows, unresolved };
+    return { info, columns, rows, unresolved, ...(compare ? { compare } : {}) };
   });
 }
 
@@ -147,7 +175,7 @@ function sendLogRows(log: readonly LoggedRecord[], planIds: ReadonlySet<string>)
   return out;
 }
 
-function provenanceRows(table: string, manifest: Manifest | null, info: ResultInfo, plans: readonly Plan[]): Cell[][] {
+function provenanceRows(table: string, manifest: Manifest | null, info: ResultInfo, plans: readonly Plan[], compare: Collected['compare']): Cell[][] {
   const out: Cell[][] = [
     ['TogoBridge', VERSION],
     ['書き出し', new Date().toISOString()],
@@ -172,6 +200,14 @@ function provenanceRows(table: string, manifest: Manifest | null, info: ResultIn
     ]);
   }
   for (const s of info.skipped) out.push([s.plan_id, s.reason]);
+  if (compare) {
+    out.push([]);
+    out.push(
+      compare.skipped
+        ? ['比較', `列 ${compare.column} と ${compare.recipe}: 行えませんでした（${compare.skipped}）`]
+        : ['比較', `「${FOLD_RATIO_COLUMN}」= 列 ${compare.column} ÷ 列 ${compare.median_column}（${compare.recipe} の文献値の中央値、単位が同じ前提）。「${FOLD_FLAG_COLUMN}」は比が ${FOLD_FLAG} 以上または 1/${FOLD_FLAG} 以下の行`, '該当行', compare.n_flagged ?? 0],
+    );
+  }
   return out;
 }
 
@@ -213,7 +249,7 @@ export async function exportTable(table: string, format: ExportFormat): Promise<
 
   const log = await readSendLog();
   const sent = sendLogRows(log, new Set(plans.map((p) => p.id)));
-  const prov = provenanceRows(table, manifest, c.info, plans);
+  const prov = provenanceRows(table, manifest, c.info, plans, c.compare);
   const wb = new ExcelJS.Workbook();
   wb.creator = `TogoBridge ${VERSION}`;
   addSheet(wb, '結果', c.columns, c.rows);

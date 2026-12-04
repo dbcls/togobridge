@@ -256,6 +256,8 @@ describe('ChEMBL IDs → IC50 against a chosen target', () => {
     assertNoValues(sum.text);
     // CHEMBL1642: 80 vs 5 nM is 16-fold; the CHEMBL25 rows are within 10-fold of 200 nM.
     expect(sum.text).toMatch(/10倍以上[^\n]*1/);
+    expect(sum.text).toContain('10倍以上の差');
+    expect((await readManifest('hits'))?.compare).toEqual({ column: 'my_ic50', recipe: 'chembl_ic50_by_target' });
   });
 
   it('exports the statistics and the count in other units', async () => {
@@ -274,5 +276,20 @@ describe('ChEMBL IDs → IC50 against a chosen target', () => {
     expect(row('CHEMBL941')[col('chembl_ic50_by_target_n')]).toBe(0);
     expect(row('CHEMBL941')[col('ic50_nM_median')]).toBeUndefined();
     expect(row('CHEMBL999')[col('chembl_ic50_by_target_status')]).toBe('なし');
+
+    // The comparison asked of summarize marks its rows in the file (never in model text).
+    assertNoValues(r.text);
+    expect(row('CHEMBL1642')[col('文献値との比')]).toBe(16);
+    expect(row('CHEMBL1642')[col('10倍以上の差')]).toBe('はい');
+    expect(row('CHEMBL25')[col('文献値との比')]).toBe(0.95);
+    expect(row('CHEMBL25')[col('10倍以上の差')]).toBeUndefined();
+    expect(row('CHEMBL941')[col('文献値との比')]).toBeUndefined(); // no literature value
+    expect(row('CHEMBL999')[col('10倍以上の差')]).toBeUndefined();
+    expect(rows.filter((x) => x[col('10倍以上の差')] === 'はい')).toHaveLength(1);
+    const prov: unknown[][] = [];
+    wb.getWorksheet('処理の来歴')!.eachRow((x) => prov.push((x.values as unknown[]).slice(1)));
+    const line = prov.find((x) => x[0] === '比較')!;
+    expect(String(line[1])).toContain('my_ic50');
+    expect(line[3]).toBe(1);
   });
 });

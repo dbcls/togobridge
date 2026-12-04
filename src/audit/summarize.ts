@@ -145,7 +145,13 @@ function planSummary(con: Connection, jp: JoinedPlan, lowSupport: number): PlanS
   };
 }
 
-function foldCheck(con: Connection, info: ResultInfo, column: string, recipeId: string): FoldCheck {
+/**
+ * SQL for comparing the user's column with a recipe's median in
+ * RESULT_TABLE: `ratio` is user / literature (NULL unless both are
+ * positive numbers); `flagged` is true when they are FOLD_FLAG-fold apart
+ * or more, either way.
+ */
+export function foldExprs(info: ResultInfo, column: string, recipeId: string): { u: string; l: string; median_column: string; ratio: string; flagged: string } {
   if (!info.base_columns.includes(column)) throw new SummarizeError(`列 ${column} は表にありません。`);
   const jp = [...info.joined].reverse().find((j) => j.op.id === recipeId);
   if (!jp) throw new SummarizeError(`表に結合済みのレシピ ${recipeId} の結果がありません。`);
@@ -154,11 +160,22 @@ function foldCheck(con: Connection, info: ResultInfo, column: string, recipeId: 
   if (!med) throw new SummarizeError(`レシピ ${recipeId} に中央値の列がありません。`);
   const u = numExpr(column);
   const l = quoteIdent(med.name);
+  return {
+    u,
+    l,
+    median_column: med.name,
+    ratio: `CASE WHEN ${u} > 0 AND ${l} > 0 THEN ${u} / ${l} END`,
+    flagged: `coalesce(${u} > 0 AND ${l} > 0 AND greatest(${u} / ${l}, ${l} / ${u}) >= ${FOLD_FLAG}, false)`,
+  };
+}
+
+function foldCheck(con: Connection, info: ResultInfo, column: string, recipeId: string): FoldCheck {
+  const { u, l, flagged } = foldExprs(info, column, recipeId);
   const r = one(
     con,
     `SELECT
        COUNT(*) FILTER (WHERE ${u} > 0 AND ${l} > 0) AS compared,
-       COUNT(*) FILTER (WHERE ${u} > 0 AND ${l} > 0 AND greatest(${u} / ${l}, ${l} / ${u}) >= ${FOLD_FLAG}) AS flagged,
+       COUNT(*) FILTER (WHERE ${flagged}) AS flagged,
        COUNT(*) FILTER (WHERE NOT coalesce(${u} > 0, false)) AS no_user,
        COUNT(*) FILTER (WHERE coalesce(${u} > 0, false) AND NOT coalesce(${l} > 0, false)) AS no_lit
      FROM ${RESULT_TABLE}`,
