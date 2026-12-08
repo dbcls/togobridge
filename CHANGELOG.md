@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-08
+
+### Fixed
+- The server reported version 0.0.1 to the host; it now reports the
+  package version.
+
 ### Added
 - Examples `examples/variant_list/` (rsIDs with case–control counts) and
   `examples/gene_list/` (DEG list by gene symbol), with prompts and live

@@ -15,6 +15,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAllTools } from './tools/index.js';
+import { VERSION } from './version.js';
 import { expandWorkspacePath } from './workspace.js';
 
 // Surface anything that would otherwise vanish silently. Without these,
@@ -39,7 +40,7 @@ async function main(): Promise<void> {
 
   const server = new McpServer({
     name: 'togobridge',
-    version: '0.0.1',
+    version: VERSION,
   });
   console.error('[TogoBridge] server constructed');
 
