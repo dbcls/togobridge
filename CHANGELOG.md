@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-08
+
+### Fixed
+- `open_table` failed on Windows for every file ("区切り文字や引用符の
+  不整合"): DuckDB-WASM's Node runtime looks files up with fast-glob, which
+  reads `\` as an escape, so Windows paths matched nothing. The same
+  happened on any OS when a path contained `( [ {`. Paths now reach DuckDB
+  with `/` separators and glob syntax escaped (`globSafePath` in
+  `src/db/store.ts`), and snapshots are loaded by running `schema.sql` and
+  `load.sql` directly (IMPORT DATABASE cannot take such paths). Snapshots
+  from 0.0.9 still load.
+- `open_table` reported every failure as a delimiter or quote problem; it
+  now says so only for CSV parse errors.
+- DuckDB-WASM writes some errors with `console.log`, which would corrupt
+  the stdio channel; `console.log` now goes to stderr.
+
 ## [0.0.9] - 2026-12-08
 
 ### Fixed

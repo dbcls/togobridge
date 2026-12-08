@@ -190,6 +190,14 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   disk. Do not switch to file-backed databases.
 - **IMPORT leaves read handles open**, so re-EXPORT to the same directory
   fails. Export to a sibling temp dir and swap with rename.
+- **DuckDB-WASM resolves every file it reads through fast-glob**: `\`
+  (Windows separators) and `( [ {` in a path match nothing ("No files
+  found"), and DuckDB expands `{…}` itself. Pass read paths through
+  `globSafePath` (`src/db/store.ts`). IMPORT DATABASE cannot take such
+  paths, so the store runs `schema.sql`/`load.sql` itself (Windows 11,
+  OneDrive workspace, 2026-12-08).
+- **DuckDB-WASM logs file errors with `console.log`** (stdout); `src/index.ts`
+  redirects it to stderr.
 - **Import DuckDB-WASM lazily** (dynamic import inside `loadModule()`), or a
   failed WASM load kills the server before `initialize`.
 - **`${HOME}` in a `user_config` default is stored literally** once the

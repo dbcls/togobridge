@@ -7,6 +7,7 @@
  * - Non-UTF-8 text (Shift_JIS from Japanese Excel, for example) and XLSX
  *   are converted to a UTF-8 CSV in ${WORKSPACE}/tmp/ first; that copy is
  *   removed before returning.
+ * - Paths reach DuckDB through globSafePath (Windows paths, brackets).
  * - The write goes through src/db/store.ts (several processes, §6.5).
  */
 
@@ -16,7 +17,7 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 
 import ExcelJS from 'exceljs';
 
-import { withWrite, type Connection } from '../db/store.js';
+import { globSafePath, withWrite, type Connection } from '../db/store.js';
 import { getStoreDir, getTmpDir } from '../workspace.js';
 
 export class IngestError extends Error {}
@@ -162,7 +163,7 @@ export async function ingestFile(path: string, opts: { sheet?: string } = {}): P
     return await withWrite(await getStoreDir(), (con) => {
       const table = tableNameFor(fileName, existingTables(con));
       con.query(
-        `CREATE TABLE ${quoteIdent(table)} AS SELECT * FROM read_csv(${sqlString(readPath)}, ` +
+        `CREATE TABLE ${quoteIdent(table)} AS SELECT * FROM read_csv(${sqlString(globSafePath(readPath))}, ` +
           `header = true, all_varchar = true, delim = ${sqlString(delim)}, quote = '"', ` +
           `null_padding = true, ignore_errors = false)`,
       );
@@ -189,7 +190,10 @@ export async function ingestFile(path: string, opts: { sheet?: string } = {}): P
     if (e instanceof IngestError) throw e;
     const msg = (e as Error).message ?? String(e);
     console.error('[TogoBridge] ingest failed:', msg);
-    throw new IngestError('ファイルを表として読み込めませんでした（区切り文字や引用符の不整合の可能性があります）。');
+    if (/CSV Error|Invalid Input Error|sniff/i.test(msg)) {
+      throw new IngestError('ファイルを表として読み込めませんでした（区切り文字や引用符の不整合の可能性があります）。');
+    }
+    throw new IngestError('ファイルの読み込み中にエラーが起きました（ファイルの内容ではなく TogoBridge 側の問題です。詳細はログにあります）。');
   } finally {
     await rm(tmp, { force: true });
   }
