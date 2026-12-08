@@ -1,12 +1,12 @@
 # TogoBridge recipe. Format: docs/recipe_spec.md
 recipe_spec: 1
 id: togovar_jp_frequency_clinical
-version: 1
+version: 2
 title_ja: 変異から日本人集団の頻度と臨床的意義を取得（TogoVar）
 summary_ja: >-
   GRCh38 の変異（例 12-111803962-G-A、chr12:111803962:G>A）ごとに、TogoVar に収録された
-  ClinVar の生殖細胞系列の臨床的意義と、日本人集団（ToMMo、GEM-J、JGA-WES、NCBN）と
-  gnomAD のアレル頻度を取得します。位置と塩基は VCF の書き方（挿入・欠失は直前の塩基を含める）で指定します。
+  ClinVar の生殖細胞系列の臨床的意義と、日本人集団（ToMMo、GEM-J、JGA、BBJ、NCBN）と
+  gnomAD のアレル頻度を取得します。日本人集団の頻度の最小値・最大値と、gnomAD との比も付けます。位置と塩基は VCF の書き方（挿入・欠失は直前の塩基を含める）で指定します。
 input:
   kind: grch38_variant
   # src/recipes/bind.ts GRCH38_VARIANT_PATTERN. Also matches the hco local
@@ -40,14 +40,25 @@ output:
     # ClinVar's gene (NCBI Gene ID); several where loci overlap (MIE trap).
     - {var: gene, name: clinvar_ncbigene, transform: local_name}
     - {var: variationId, name: clinvar_variation_id}
-    # Step 1 (TogoVar REST), one row per variant. Japanese panels, then
-    # gnomAD genomes for comparison.
+    # Step 1 (TogoVar REST), one row per variant. Japanese panels
+    # (src/fetch/togovar.ts JAPANESE_PANELS; not JoGo, not jga_wgs*, which
+    # repeats BBJ), their summary, then gnomAD genomes for comparison.
+    # No threshold: the researcher judges (specs §5.4).
     - {var: tommo_af, name: tommo_af, step: 1, type: number}
     - {var: gem_j_wga_af, name: gem_j_af, step: 1, type: number}
     - {var: jga_wes_af, name: jga_wes_af, step: 1, type: number}
+    - {var: jga_snp_af, name: jga_snp_af, step: 1, type: number}
+    - {var: bbj1k_af, name: bbj1k_af, step: 1, type: number}
+    - {var: bbj2k_af, name: bbj2k_af, step: 1, type: number}
     - {var: ncbn_af, name: ncbn_af, step: 1, type: number}
+    - {var: jp_n_panels, name: jp_n_panels, step: 1, type: number}
+    - {var: jp_min_af, name: jp_min_af, step: 1, type: number}
+    - {var: jp_max_af, name: jp_max_af, step: 1, type: number}
     - {var: gnomad_genomes_af, name: gnomad_genomes_af, step: 1, type: number}
+    - {var: jp_min_gnomad_ratio, name: jp_min_gnomad_ratio, step: 1, type: number}
+    - {var: jp_max_gnomad_ratio, name: jp_max_gnomad_ratio, step: 1, type: number}
     - {var: rs, name: dbsnp, step: 1}
 # GJB2 c.235delC (a deletion, VCF form) and V37I: ClinVar pathogenic with
-# ToMMo frequencies (2026-12-02); not TogoMCP benchmark subjects.
-test_items: ['13-20189346-AG-A', 'chr13:20189473:C>T']
+# ToMMo frequencies (2026-12-02); not TogoMCP benchmark subjects. ALDH2 rs671
+# for jga_snp, which the GJB2 variants lack (2026-12-07).
+test_items: ['13-20189346-AG-A', 'chr13:20189473:C>T', '12-111803962-G-A']

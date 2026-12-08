@@ -18,7 +18,7 @@ import { withoutPlanIds } from './leak.js';
 import { aggColumns, aggregateRows, STEP_FIELD, type HasOutput } from '../src/join/aggregate.js';
 import { BindError, bindItems, bindValues, fullMatch, GRCH38_VARIANT_PATTERN, normalizeItem, parseVariant, valuesItems } from '../src/recipes/bind.js';
 import { resolveRecipe, RecipeError, type MieSource } from '../src/recipes/build.js';
-import { frequencyQuery, frequencyRow, TOGOVAR_API } from '../src/fetch/togovar.js';
+import { frequencyQuery, frequencyRow, JAPANESE_PANELS, TOGOVAR_API } from '../src/fetch/togovar.js';
 import { mergeSteps } from '../src/ops/execute.js';
 import { findOperation } from '../src/ops/registry.js';
 import type { Bundle, RecipeSource } from '../src/recipes/types.js';
@@ -94,7 +94,45 @@ describe('togovar_frequency request and rows', () => {
         { source: 'gnomad_genomes', af: 'x' },
       ],
     });
-    expect(row).toEqual({ tgv_id: 'tgv47264307', rs: 'rs671', tommo_af: '0.193059', tommo_ac: '1', tommo_an: '2', tommo_filter: 'PASS', jga_wgs_jgad000758_af: '0.247' });
+    expect(row).toEqual({
+      tgv_id: 'tgv47264307',
+      rs: 'rs671',
+      tommo_af: '0.193059',
+      tommo_ac: '1',
+      tommo_an: '2',
+      tommo_filter: 'PASS',
+      jga_wgs_jgad000758_af: '0.247',
+      // jga_wgs* is not a Japanese panel here (it repeats BBJ); no gnomAD → no ratio.
+      jp_n_panels: '1',
+      jp_min_af: '0.193059',
+      jp_max_af: '0.193059',
+    });
+  });
+
+  it('summarizes the Japanese panels (not JoGo, not jga_wgs*) against gnomAD genomes, without a threshold', () => {
+    // rs671 as returned on 2026-12-07.
+    const row = frequencyRow({
+      frequencies: [
+        { source: 'gem_j_wga', af: 0.236 },
+        { source: 'gnomad_genomes', af: 0.00783971 },
+        { source: 'jga_snp', af: 0.24602 },
+        { source: 'jga_wes', af: 0.208 },
+        { source: 'jga_wgs.jgad000758', af: 0.247 },
+        { source: 'bbj1k', af: 0.247 },
+        { source: 'jga_wgs.jgad000868', af: 0.317 },
+        { source: 'bbj2k', af: 0.317 },
+        { source: 'jga_wgs', af: 0.2907 },
+        { source: 'jogo', af: 0.0731 },
+        { source: 'ncbn', af: 0.207922 },
+        { source: 'tommo', af: 0.193059 },
+      ],
+    });
+    expect(JAPANESE_PANELS).not.toContain('jogo');
+    expect([row['jp_n_panels'], row['jp_min_af'], row['jp_max_af']]).toEqual(['7', '0.193059', '0.317']);
+    expect([row['jp_min_gnomad_ratio'], row['jp_max_gnomad_ratio']]).toEqual(['24.63', '40.44']);
+    // gnomAD frequency 0 or missing: no ratio; no Japanese panel: no summary.
+    expect(frequencyRow({ frequencies: [{ source: 'tommo', af: 0.01 }, { source: 'gnomad_genomes', af: 0 }] })).not.toHaveProperty('jp_min_gnomad_ratio');
+    expect(frequencyRow({ frequencies: [{ source: 'jogo', af: 0.01 }, { source: 'gnomad_genomes', af: 0.001 }] })).toEqual({ jogo_af: '0.01', gnomad_genomes_af: '0.001' });
   });
 });
 

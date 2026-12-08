@@ -139,7 +139,7 @@ togobridge/
 │   ├── export/export.ts     result + unresolved + send log + provenance
 │   ├── ui/                  MCP Apps HTML (columns.html, confirm.html)
 │   └── tools/               one file per tool, registerXxx(server)
-├── examples/                compound_screening, deg_list   (ported), variant_list (new)
+├── examples/                compound_screening, deg_list (ported); variant_list, gene_list (new)
 └── tests/
 ```
 
@@ -271,5 +271,13 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - [ ] User guide in Japanese (handoff §4.7): draft in `docs/user_guide.md`
   with macOS screenshots (`docs/images/`); the full send view while
   running and a Windows 11 pass still to do.
-- [ ] Gene-list summary for example 3 (specs §5.4).
+- [x] Gene-list summary for example 3 (specs §5.4): `function:togovar_gene_clinical`
+  (HGNC ID → ClinVar P/LP variants of the gene, TogoVar REST, paged, cap
+  10,000 with a cut probe), operation output mode `counts` (counts in the
+  table, variants in the export's 変異 sheet, totals only to the model).
+  No frequency threshold (DBCLS, 2026-12-07). Tests in `tests/gene.test.ts`;
+  live check in `tests/fetch.live.test.ts`. Checked in Claude Desktop
+  (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals
+  only in model text, 変異 sheet 14,878 rows. Cap and defaults to confirm at
+  the monthly meeting.
 - [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).

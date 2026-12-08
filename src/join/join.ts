@@ -11,6 +11,9 @@
  *
  * - aggregate operations (recipes) add one row per item: the row count is
  *   unchanged;
+ * - counts operations (the gene list of example 3) add one row per item
+ *   with counts of its result rows: the row count is unchanged, and the
+ *   result rows go to the export only;
  * - expand operations (conversions, resolutions) add one row per distinct
  *   result (1:N preserved, prototype record_conversion); an item without a
  *   result keeps its row with empty new columns.
@@ -99,7 +102,7 @@ function tableExists(con: Connection, name: string): boolean {
   return Number(r.toArray()[0]?.toJSON()['n'] ?? 0) > 0;
 }
 
-function cachedRows(con: Connection, cacheKey: string, endpoint: string): Map<string, Row[]> {
+export function cachedRows(con: Connection, cacheKey: string, endpoint: string): Map<string, Row[]> {
   const out = new Map<string, Row[]>();
   if (!tableExists(con, CACHE_TABLE)) return out;
   const r = con.query(`SELECT item, rows_json FROM ${CACHE_TABLE} WHERE cache_key = ${sq(cacheKey)} AND endpoint = ${sq(endpoint)}`);
@@ -128,6 +131,7 @@ function opColumns(op: Operation): Array<{ agg: string; type: 'text' | 'number' 
   if (op.output.mode === 'aggregate') {
     return aggColumns({ output: op.output }).map((c) => ({ agg: c.name, type: c.type }));
   }
+  if (op.output.mode === 'counts') return [{ agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'number' as const }))];
   return [{ agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'text' as const })), { agg: 'candidates', type: 'text' as const }];
 }
 
@@ -135,6 +139,11 @@ function opColumns(op: Operation): Array<{ agg: string; type: 'text' | 'number' 
 function itemRows(op: Operation, rows: Row[]): { status: ItemStatus; recs: Array<Record<string, AggValue>> } {
   if (op.output.mode === 'aggregate') {
     const rec = aggregateRows({ output: op.output }, rows);
+    return { status: rows.length > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
+  }
+  if (op.output.mode === 'counts') {
+    const rec: Record<string, AggValue> = { n: rows.length };
+    for (const c of op.output.columns) rec[c.name] = rows.filter((r) => (r[c.var] ?? '') !== '').length;
     return { status: rows.length > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
   }
   const cols = op.output.columns;

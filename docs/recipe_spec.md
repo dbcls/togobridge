@@ -127,7 +127,10 @@ output:
   `togovar_frequency` (input kind `grch38_variant`, `batch_size` ≤ 1000,
   default 100): one row per variant with `<panel>_af`, `_ac`, `_an`,
   `_filter` for each frequency panel TogoVar returns (`jga_wgs.jgad000758`
-  becomes `jga_wgs_jgad000758`), `rs` and `tgv_id`. The build refuses
+  becomes `jga_wgs_jgad000758`), `rs` and `tgv_id`, plus a summary of the
+  Japanese panels (`jp_n_panels`, `jp_min_af`, `jp_max_af`,
+  `jp_min_gnomad_ratio`, `jp_max_gnomad_ratio`; panel list in
+  `src/fetch/togovar.ts`, specs §5.4). The build refuses
   other column vars. The bundle records its endpoint.
 - `bind.normalize: grch38_variant`: `12-111803962-G-A`,
   `chr12:111803962:G>A`, `12_111803962_G_A` and the like become the hco

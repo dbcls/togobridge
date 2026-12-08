@@ -6,7 +6,7 @@
 
 import type { Plan, PlanState } from '../plan/plan.js';
 import type { BundleRecipe } from '../recipes/types.js';
-import { conversionTargets } from '../ops/registry.js';
+import { conversionTargets, GENE_CLINICAL_OP } from '../ops/registry.js';
 import { KIND_LABEL_JA, type ColumnKind } from '../table/classify.js';
 
 const MAX_NAME = 40;
@@ -46,9 +46,12 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind,
       for (const p of r.params) lines.push(`  パラメータ ${p.name}: ${p.label_ja}${p.default !== undefined ? `（既定 ${p.default}）` : '（必須）'}`);
     }
   }
+  const gene = `遺伝子の病原性変異: ${GENE_CLINICAL_OP}（入力: HGNC ID の列）。遺伝子ごとに ClinVar の病原性変異の件数を表に入れ、変異ごとの日本人集団・gnomAD の頻度は書き出しの「変異」シートへ。頻度差の大きい変異を探すには TogoVar のサイトの Advanced Search が向いています。`;
   if (kind === undefined) {
     lines.push('ID の変換: convert:<種類>（遺伝子の ID 同士: uniprot, ensembl_gene, hgnc_id, ncbigene。化合物: chembl, pubchem_cid）、遺伝子記号から HGNC ID: resolve:gene_symbol');
+    lines.push(gene);
   } else {
+    if (kind === 'hgnc_id') lines.push(gene);
     const targets = conversionTargets(kind);
     if (targets.length > 0) lines.push(`ID の変換（TogoID、1対多は行を増やして保持）: ${targets.map((t) => `convert:${t}（${KIND_LABEL_JA[t]}）`).join('、')}`);
     if (kind === 'gene_symbol') lines.push('遺伝子記号から HGNC ID: resolve:gene_symbol（TogoID、変換できなかった記号だけ HGNC）。そのあと hgnc_id の列から convert:uniprot などで変換できます。');

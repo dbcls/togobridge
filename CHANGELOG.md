@@ -3,6 +3,19 @@
 ## [Unreleased]
 
 ### Added
+- Examples `examples/variant_list/` (rsIDs with case–control counts) and
+  `examples/gene_list/` (DEG list by gene symbol), with prompts and live
+  results for the Claude Desktop check.
+- Gene list for example 3: `function:togovar_gene_clinical` (HGNC ID →
+  ClinVar P/LP variants of the gene from TogoVar, up to 10,000 per gene,
+  marked when cut). Counts per gene in the table (`plp_n`,
+  `plp_with_jp_af`, `plp_with_gnomad_af`, `plp_capped`), every variant with
+  its frequencies in the export's 変異 sheet, totals in `summarize`.
+- `togovar_jp_frequency_clinical` version 2: BBJ (`bbj1k`, `bbj2k`) and
+  `jga_snp` frequencies, and per variant the number of Japanese panels with
+  a frequency, their min and max, and the ratios to gnomAD genomes. No
+  threshold and no "common in Japan" call (specs §5.4, after DBCLS
+  comments); the guide points to TogoVar's Advanced Search for screening.
 - Recipes (`docs/recipe_spec.md`): `recipes/*.yaml` reference TogoMCP's
   published MIE examples by id; `scripts/build-recipes.mjs` builds
   `recipes/bundle.json` from a pinned TogoMCP tag, turning an example into a

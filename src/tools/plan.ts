@@ -28,7 +28,7 @@ import { respond } from './result.js';
 
 const TABLE = z.string().regex(/^[a-z_][a-z0-9_]{0,63}$/);
 const PLAN_ID = z.string().regex(PLAN_ID_RE);
-const STEP = z.string().regex(/^(?:recipe:)?[a-z0-9_]{1,64}$|^convert:[a-z_]{1,32}$|^resolve:[a-z_]{1,32}$/);
+const STEP = z.string().regex(/^(?:recipe:)?[a-z0-9_]{1,64}$|^convert:[a-z_]{1,32}$|^resolve:[a-z_]{1,32}$|^function:[a-z_]{1,40}$/);
 const KINDS = Object.keys(KIND_LABEL_JA) as [ColumnKind, ...ColumnKind[]];
 
 const app = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError: true } : {}) });
@@ -100,7 +100,7 @@ export function registerPlanTools(server: McpServer): void {
       inputSchema: {
         table: TABLE,
         column: z.string().min(1).describe('識別子・名称として確定した列、または変換で加わった列の名前'),
-        step: STEP.describe('recipe:<レシピ ID>、convert:<変換先の種類>、resolve:gene_symbol、resolve:compound_name（list_recipes で確認）'),
+        step: STEP.describe('recipe:<レシピ ID>、convert:<変換先の種類>、resolve:gene_symbol、resolve:compound_name、function:togovar_gene_clinical（list_recipes で確認）'),
         params: z.record(z.string()).optional().describe('レシピのパラメータ（名前 → 値）'),
         execute: z.boolean().optional(),
       },
