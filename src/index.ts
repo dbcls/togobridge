@@ -18,6 +18,10 @@ import { registerAllTools } from './tools/index.js';
 import { VERSION } from './version.js';
 import { expandWorkspacePath } from './workspace.js';
 
+// stdout carries JSON-RPC. Dependencies that call console.log (DuckDB-WASM's
+// Node runtime logs file errors that way) would corrupt it: send to stderr.
+console.log = console.error;
+
 // Surface anything that would otherwise vanish silently. Without these,
 // a thrown error during initialize handling can kill the process with no
 // trace (Claude Desktop only logs the bare "transport closed unexpectedly").

@@ -15,6 +15,14 @@
  * see CLAUDE.md "Known pitfalls"), and a reader never sees a half-written
  * snapshot. Old generations are removed after KEEP_GENERATIONS.
  *
+ * DuckDB-WASM's Node runtime looks up every file it reads with fast-glob,
+ * which reads `\` as an escape and `( [ {` as pattern syntax: Windows
+ * paths, and any path with brackets, match nothing ("No files found").
+ * Paths handed to DuckDB for reading therefore go through globSafePath().
+ * IMPORT DATABASE cannot take such a path (it opens schema.sql directly
+ * and rebuilds the COPY paths from its own argument), so importGeneration
+ * runs schema.sql and load.sql itself.
+ *
  * Hold the lock only for local work: fetch from the network first, then
  * call withWrite() to store the results. The lock is treated as stale
  * after LOCK_STALE_MS (a crashed process).
@@ -22,7 +30,7 @@
 
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import type * as DuckDBWasm from '@duckdb/duckdb-wasm/blocking';
 
@@ -78,9 +86,45 @@ function sq(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
 }
 
+/**
+ * fast-glob's own escaping rules (escapePath, POSIX variant). Braces are
+ * written as character classes: DuckDB expands `{…}` itself before the
+ * runtime sees the pattern and rejects `\{`.
+ */
+const GLOB_SPECIAL = /([()*?[\]|]|^!|[!+@](?=\())|([{}])/g;
+
+/**
+ * An absolute host path as DuckDB-WASM must be given it to read a file:
+ * `/` separators, glob syntax escaped. Not for EXPORT targets, which are
+ * created with the literal path.
+ */
+export function globSafePath(abs: string, pathSep: string = sep): string {
+  return slashPath(abs, pathSep).replace(GLOB_SPECIAL, (_, c: string | undefined, brace: string | undefined) =>
+    brace !== undefined ? `[${brace}]` : `\\${c}`,
+  );
+}
+
+function slashPath(abs: string, pathSep: string = sep): string {
+  return pathSep === '\\' ? abs.split(pathSep).join('/') : abs;
+}
+
+const COPY_LINE = /^(COPY\s.+?\sFROM\s)'((?:[^']|'')*)'(.*)$/s;
+
 function importGeneration(con: Connection, root: string, gen: number): void {
   if (gen === 0) return;
-  con.query(`IMPORT DATABASE ${sq(genDir(root, gen))}`);
+  const dir = genDir(root, gen);
+  const schema = readFileSync(join(dir, 'schema.sql'), 'utf8');
+  if (schema.trim() !== '') con.query(schema);
+  for (const stmt of readFileSync(join(dir, 'load.sql'), 'utf8').split(/;\s*\n/)) {
+    const text = stmt.trim().replace(/;$/, '');
+    if (text === '') continue;
+    const m = COPY_LINE.exec(text);
+    if (!m) throw new Error(`TogoBridge: unexpected statement in ${gen} load.sql`);
+    // EXPORT names files by table; the stored path may be absolute (older
+    // snapshots, another machine) or relative, so keep only the name.
+    const file = basename(m[2]!.replace(/''/g, "'").replace(/\\/g, '/'));
+    con.query(`${m[1]}${sq(globSafePath(join(dir, file)))}${m[3]}`);
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -175,7 +219,7 @@ export async function withWrite<T>(root: string, fn: (con: Connection) => T | Pr
       const next = gen + 1;
       const dir = genDir(root, next);
       if (existsSync(dir)) rmSync(dir, { recursive: true, force: true }); // leftover of a crash
-      con.query(`EXPORT DATABASE ${sq(dir)} (FORMAT CSV)`);
+      con.query(`EXPORT DATABASE ${sq(slashPath(dir))} (FORMAT CSV)`);
       const tmp = join(root, `CURRENT.tmp.${process.pid}`);
       writeFileSync(tmp, String(next));
       await renameRetry(tmp, join(root, 'CURRENT'));
