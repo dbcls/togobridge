@@ -10,7 +10,7 @@
 import type { Aggregate, BundleSparqlStep, OutputColumn, OutputUnit } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
 
-export type OpKind = 'recipe' | 'convert' | 'resolve';
+export type OpKind = 'recipe' | 'convert' | 'resolve' | 'function';
 export type StepMode = 'fallback' | 'all';
 
 export interface TogoidStep {
@@ -39,7 +39,15 @@ export interface TogovarStep {
   batch_size: number;
 }
 
-export type OpStep = (BundleSparqlStep & { type: 'sparql' }) | TogoidStep | HgncStep | TogovarStep;
+/** TogoVar REST: ClinVar P/LP variants of a gene, paged up to `cap` (src/fetch/togovar.ts). */
+export interface TogovarGeneStep {
+  type: 'togovar_gene';
+  endpoint: string;
+  batch_size: 1;
+  cap: number;
+}
+
+export type OpStep = (BundleSparqlStep & { type: 'sparql' }) | TogoidStep | HgncStep | TogovarStep | TogovarGeneStep;
 
 /** One output column: the result-row field it comes from (and, for recipes, its step). */
 export type OutColumn = OutputColumn;
@@ -50,7 +58,14 @@ export type OpOutput =
    * One output row per distinct result (1:N preserved). The first column is
    * the new identifier, of `kind`, and can be the source of a later plan.
    */
-  | { mode: 'expand'; kind: ColumnKind; columns: OutColumn[] };
+  | { mode: 'expand'; kind: ColumnKind; columns: OutColumn[] }
+  /**
+   * One output row per item (row count unchanged) with counts only: `n` is
+   * the number of result rows, and each column counts the rows whose `var`
+   * is not empty. The result rows themselves go to the export (sheet
+   * DETAIL_SHEET), with `detail` columns (src/export/export.ts).
+   */
+  | { mode: 'counts'; columns: OutColumn[]; detail: OutColumn[] };
 
 export interface Operation {
   kind: OpKind;

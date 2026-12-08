@@ -9,7 +9,8 @@
  *   quartiles; number of Tukey outliers (1.5 IQR)
  * - per joined plan: rows and distinct values by status, resolution rate,
  *   low-support items (numeric_summary: n below the threshold), batches
- *   that returned no rows (possible silent failure), pending items
+ *   that returned no rows (possible silent failure), pending items; for a
+ *   counts operation (gene list), the counts summed over its distinct values
  * - optional fold check (example 1): rows where the user's value and the
  *   literature median differ by FOLD_FLAG or more
  */
@@ -50,6 +51,8 @@ export interface PlanSummary {
   n_low_support: number | null;
   n_batches_empty: number;
   unmatched_rows: number;
+  /** Counts operations: each count column summed over the distinct values with results. */
+  totals?: Array<{ column: string; total: number }>;
 }
 
 export interface FoldCheck {
@@ -139,7 +142,14 @@ function planSummary(con: Connection, jp: JoinedPlan, lowSupport: number): PlanS
     const nCol = jp.columns.findIndex((c) => c.agg === 'n');
     low = Number(one(con, `SELECT COUNT(DISTINCT k) AS n FROM _agg_${jp.k} WHERE status = '${ITEM_STATUS.found}' AND c${nCol} < ${lowSupport}`)['n'] ?? 0);
   }
+  let totals: PlanSummary['totals'];
+  if (jp.op.output.mode === 'counts') {
+    const sums = jp.columns.map((_, i) => `COALESCE(SUM(c${i}), 0) AS s${i}`).join(', ');
+    const r = one(con, `SELECT ${sums} FROM _agg_${jp.k} WHERE status = '${ITEM_STATUS.found}' AND seq = 0`);
+    totals = jp.columns.map((c, i) => ({ column: c.name, total: Number(r[`s${i}`] ?? 0) }));
+  }
   return {
+    ...(totals ? { totals } : {}),
     plan_id: jp.plan.id,
     recipe_id: jp.op.id,
     column: jp.plan.source.column,
@@ -255,6 +265,7 @@ export function formatSummary(r: SummaryReport, lowSupport = DEFAULT_LOW_SUPPORT
     const L = [
       `取得結果 ${p.recipe_id}（列 ${short(p.column)}、計画 ${p.plan_id}）: 結果あり ${w(ITEM_STATUS.found)}行（値のある行の ${pct(w(ITEM_STATUS.found), p.n_rows_with_value)}）、なし ${w(ITEM_STATUS.none)}、${w(ITEM_STATUS.ambiguous) > 0 ? `あいまい ${w(ITEM_STATUS.ambiguous)}、` : ''}未取得 ${w(ITEM_STATUS.pending)}、形式不一致 ${w(ITEM_STATUS.rejected)}、空欄 ${w(ITEM_STATUS.empty)}；異なる値 ${p.n_values}件中 結果あり ${v(ITEM_STATUS.found)}件`,
     ];
+    if (p.totals) L.push(`- 件数の合計（結果のあった ${v(ITEM_STATUS.found)}件）: ${p.totals.map((t) => `${short(t.column)} ${t.total}`).join('、')}`);
     if (p.n_low_support !== null && p.n_low_support > 0) L.push(`- 注意: 文献の測定が${lowSupport}件未満の値 ${p.n_low_support}件（比較の信頼性が低い）`);
     if (p.n_batches_empty > 0) L.push(`- 注意: 結果が1行もなかった送信 ${p.n_batches_empty}回（問い合わせが合っていない可能性）`);
     if (p.unmatched_rows > 0) L.push(`- 注意: 項目に対応づけられず除いた行 ${p.unmatched_rows}行`);

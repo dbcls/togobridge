@@ -8,6 +8,10 @@
  *                               symbols, then HGNC REST (previous symbol,
  *                               then alias) for the symbols TogoID missed;
  *                               ambiguous aliases are listed, not guessed
+ *   function:togovar_gene_clinical
+ *                               HGNC ID → counts of the gene's ClinVar P/LP
+ *                               variants with Japanese and gnomAD frequencies
+ *                               (TogoVar REST); variants go to the export
  *   resolve:<id>                a resolution in the bundle (`use: resolve`),
  *                               e.g. resolve:compound_name (ChEMBL, MIE
  *                               example chembl/molecule_name_resolve); it is
@@ -23,6 +27,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { GENE_VARIANT_CAP, HGNC_ITEM_PATTERN, JAPANESE_PANELS, OVERSEAS_PANEL, TOGOVAR_GENE_API } from '../fetch/togovar.js';
 import type { Bundle, BundleRecipe } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
 import type { Operation, OpStep } from './types.js';
@@ -132,6 +137,49 @@ export function resolveGeneSymbolOp(overrides: Overrides = {}): Operation {
   };
 }
 
+export const GENE_CLINICAL_OP = 'function:togovar_gene_clinical';
+
+const col = (v: string, name = v) => ({ var: v, name, transform: 'none' as const });
+
+/** specs §5.4: a gene list in example 3. No threshold and no "common in Japan" call. */
+export function geneClinicalOp(overrides: Overrides = {}): Operation {
+  const step: OpStep = { type: 'togovar_gene', endpoint: overrides['togovar_api'] ?? TOGOVAR_GENE_API, batch_size: 1, cap: GENE_VARIANT_CAP };
+  const detail = [
+    col('variant', 'grch38_variant'),
+    col('rs', 'dbsnp'),
+    col('clinvar', 'clinvar_vcv'),
+    col('clinvar_significance'),
+    col('most_severe_consequence'),
+    ...JAPANESE_PANELS.map((p) => col(`${p}_af`)),
+    col('jp_n_panels'),
+    col('jp_min_af'),
+    col('jp_max_af'),
+    col(`${OVERSEAS_PANEL}_af`),
+    col('jp_min_gnomad_ratio'),
+    col('jp_max_gnomad_ratio'),
+  ];
+  const def = { v: 1, cap: step.cap, panels: JAPANESE_PANELS, overseas: OVERSEAS_PANEL, detail: detail.map((d) => d.var) };
+  return {
+    kind: 'function',
+    id: GENE_CLINICAL_OP,
+    short: 'plp',
+    version: 1,
+    sha256: sha(def),
+    title_ja: '遺伝子の病原性変異と日本人集団の頻度（TogoVar）',
+    summary_ja:
+      `遺伝子（HGNC ID）ごとに、ClinVar で病原性（pathogenic / likely pathogenic）とされた変異を TogoVar から取り、日本人集団と gnomAD の頻度を付けます。` +
+      `表には遺伝子ごとの件数だけを入れ、変異ごとの頻度は書き出しファイルの「変異」シートに出します。「日本人で多い」といった判定はしません。1遺伝子 ${GENE_VARIANT_CAP.toLocaleString('en-US')}変異まで。`,
+    input: { kind: 'hgnc_id', pattern: HGNC_ITEM_PATTERN },
+    params: [],
+    steps: [step],
+    output: {
+      mode: 'counts',
+      columns: [col('jp_n_panels', 'plp_with_jp_af'), col(`${OVERSEAS_PANEL}_af`, 'plp_with_gnomad_af'), col('capped', 'plp_capped')],
+      detail,
+    },
+  };
+}
+
 export function recipeOp(bundle: Bundle, r: BundleRecipe, overrides: Overrides = {}): Operation {
   const resolve = r.use === 'resolve';
   return {
@@ -186,6 +234,7 @@ export function findOperation(step: string, sourceKind: ColumnKind | undefined, 
     return sourceKind ? convertOp(sourceKind, target, overrides) : undefined;
   }
   if (step === 'resolve:gene_symbol') return resolveGeneSymbolOp(overrides);
+  if (step === GENE_CLINICAL_OP) return geneClinicalOp(overrides);
   if (step.startsWith('resolve:')) return bundleOp(step, bundle, overrides);
   return bundleOp(step.startsWith('recipe:') ? step.slice('recipe:'.length) : step, bundle, overrides);
 }
@@ -195,5 +244,6 @@ export function operationById(id: string, bundle: Bundle): Operation | undefined
   const m = /^convert:([a-z_]+):([a-z_]+)$/.exec(id);
   if (m) return convertOp(m[1] as ColumnKind, m[2] as ColumnKind);
   if (id === 'resolve:gene_symbol') return resolveGeneSymbolOp();
+  if (id === GENE_CLINICAL_OP) return geneClinicalOp();
   return bundleOp(id, bundle);
 }

@@ -6,6 +6,9 @@
  *               columns written as numbers where they parse)
  *   未解決      per plan, each distinct value without a result, with its
  *               status and number of rows
+ *   変異        counts operations only (gene list of example 3): one row per
+ *               result row (variant) of each value, with the operation's
+ *               detail columns (numbers where they parse)
  *   送信記録    send-log records of this table's plans: what was sent where,
  *               and what was answered from the cache without sending
  *   処理の来歴  source file, column roles, and per plan the recipe (id,
@@ -24,7 +27,8 @@ import ExcelJS from 'exceljs';
 
 import { withRead } from '../db/store.js';
 import { foldExprs, FOLD_FLAG, SummarizeError } from '../audit/summarize.js';
-import { buildResult, ITEM_STATUS, RESULT_TABLE, type ResultInfo } from '../join/join.js';
+import { buildResult, cachedRows, ITEM_STATUS, RESULT_TABLE, type ResultInfo } from '../join/join.js';
+import { mergeSteps } from '../ops/execute.js';
 import { listPlans, type Plan } from '../plan/plan.js';
 import { readSendLog, type LoggedRecord } from '../plan/sendlog.js';
 import { loadBundle } from '../recipes/loader.js';
@@ -80,11 +84,17 @@ function chunkItems(items: readonly string[]): string[] {
 export const FOLD_RATIO_COLUMN = '文献値との比';
 export const FOLD_FLAG_COLUMN = `${FOLD_FLAG}倍以上の差`;
 
+export const DETAIL_SHEET = '変異';
+/** Excel allows 1,048,576 rows per sheet. */
+const DETAIL_MAX_ROWS = 1_000_000;
+
 interface Collected {
   info: ResultInfo;
   columns: string[];
   rows: Cell[][];
   unresolved: Cell[][];
+  /** DETAIL_SHEET: header and rows (empty when no counts operation is joined). */
+  detail: { header: string[]; rows: Cell[][] };
   /** The comparison marked in 結果, or why it could not be. */
   compare?: { column: string; recipe: string; median_column?: string; n_flagged?: number; skipped?: string };
 }
@@ -143,8 +153,43 @@ async function collect(table: string, manifest: Manifest | null, plans: Plan[]):
         unresolved.push([jp.op.id, jp.plan.source.column, o.v, o.s, Number(o.n), o.cand ?? null, jp.plan.id]);
       }
     }
-    return { info, columns, rows, unresolved, ...(compare ? { compare } : {}) };
+    const detail = detailRows(con, info);
+    return { info, columns, rows, unresolved, detail, ...(compare ? { compare } : {}) };
   });
+}
+
+function detailRows(con: Parameters<typeof cachedRows>[0], info: ResultInfo): Collected['detail'] {
+  const plans = info.joined.filter((jp) => jp.op.output.mode === 'counts');
+  const first = plans[0]?.op.output;
+  if (!first || first.mode !== 'counts') return { header: [], rows: [] };
+  // One header for the sheet: the first counts operation's detail columns (there is one such operation).
+  const header = ['計画', '列', '値', ...first.detail.map((d) => d.name), '上限で打ち切り'];
+  const rows: Cell[][] = [];
+  const num = (v: string | undefined): Cell => {
+    if (v === undefined || v === '') return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : v;
+  };
+  for (const jp of plans) {
+    const out = jp.op.output;
+    if (out.mode !== 'counts') continue;
+    const perStep = jp.plan.steps.map((s) => cachedRows(con, s.cache_key, s.endpoint));
+    const keys = con
+      .query(`SELECT k FROM _agg_${jp.k} WHERE status = '${ITEM_STATUS.found}' AND seq = 0 ORDER BY k`)
+      .toArray()
+      .map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['k']));
+    for (const k of keys) {
+      for (const r of mergeSteps(perStep, k, jp.op.step_mode) ?? []) {
+        if (rows.length >= DETAIL_MAX_ROWS) {
+          rows.push([jp.plan.id, null, null, `Excel の行数の上限のため、ここで打ち切りました（${DETAIL_MAX_ROWS.toLocaleString('en-US')}行）`]);
+          return { header, rows };
+        }
+        const numeric = (name: string, v: string | undefined): Cell => (/_af$|_ratio$|^jp_n_panels$/.test(name) ? num(v) : (v ?? null));
+        rows.push([jp.plan.id, jp.plan.source.column, k, ...out.detail.map((d) => numeric(d.name, r[d.var])), r['capped'] ? 'はい（位置の順に先頭から）' : null]);
+      }
+    }
+  }
+  return { header, rows };
 }
 
 function sendLogRows(log: readonly LoggedRecord[], planIds: ReadonlySet<string>): Cell[][] {
@@ -254,6 +299,7 @@ export async function exportTable(table: string, format: ExportFormat): Promise<
   wb.creator = `TogoBridge ${VERSION}`;
   addSheet(wb, '結果', c.columns, c.rows);
   addSheet(wb, '未解決', ['手順', '列', '値', '状態', '行数', '候補（あいまいな場合）', '計画'], c.unresolved);
+  if (c.detail.header.length > 0) addSheet(wb, DETAIL_SHEET, c.detail.header, c.detail.rows);
   addSheet(wb, '送信記録', ['時刻', '種類', '計画', '送信先', '手順', '段-分割', '結果', '送信', '項目数', '項目', 'HTTP', '取得行数'], sent);
   addSheet(wb, '処理の来歴', null, prov);
   await wb.xlsx.writeFile(tmp);
@@ -264,6 +310,7 @@ export async function exportTable(table: string, format: ExportFormat): Promise<
     sheets: [
       { name: '結果', rows: c.rows.length },
       { name: '未解決', rows: c.unresolved.length },
+      ...(c.detail.header.length > 0 ? [{ name: DETAIL_SHEET, rows: c.detail.rows.length }] : []),
       { name: '送信記録', rows: sent.length },
       { name: '処理の来歴', rows: prov.length },
     ],

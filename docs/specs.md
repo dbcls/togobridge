@@ -280,8 +280,12 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
   lists. Step 1 (REST `togovar_frequency`): allele frequencies of ToMMo,
   GEM-J, JGA-WES, NCBN and gnomAD genomes, as numbers, and dbSNP IDs. Both
   steps get every variant (100 per batch; 0.24 s and 1.0 s). A variant
-  with frequencies but no ClinVar record is あり with n = 0. Which panels
-  count as Japanese is to be confirmed with DBCLS.
+  with frequencies but no ClinVar record is あり with n = 0. Japanese
+  panels (decided 2026-12-07 after DBCLS comment): JGA, ToMMo, BBJ,
+  GEM-J, NCBN; not JoGo. Version 2 (2026-12-07) adds BBJ, `jga_snp`
+  and the Japanese min/max and gnomAD ratio columns (see §5.4). `ncbn` is
+  the whole NCBN panel; its `ncbn.jpn` subset is only a search filter
+  (rs671: `ncbn` 0.2079, `ncbn.jpn` ≥ 0.208).
 - **`uniprot_reactome_pathways`** (implemented 2026-12-03): input a
   UniProt accession column (canonical; the example also matches its
   isoforms). `reactome/protein_pathway_list` as published fills
@@ -358,19 +362,46 @@ conversion (§5.4) are functions, not recipes (仕様書2.1.2).
     the MIE pattern `hco/{chr}/GRCh38#{pos_vcf}-{ref_vcf}-{alt_vcf}`, so the
     `chr-pos-ref-alt` form must be normalized to VCF positions first
     (indels in particular).
-  - *Gene list*: a gene has far too many variants to list (ALDH2 alone
-    has 27,895 per the MIE `gene_variants` example), so a gene input
-    returns a fixed summary, not all variants. Per gene: variants with
-    ClinVar germline significance pathogenic or likely pathogenic, each
-    with Japanese-population frequencies (ToMMo and the other Japanese
-    panels the API returns). Fetched with TogoVar REST filtered by HGNC
-    ID and clinical significance (`gene_hgnc_id`, `clinical_significance`,
-    as in TogoMCP's `togovar_search_variant`), paged with `limit` ≤ 1,000
-    and key-based `next_offset` past 10,000 rows. At least one request per
-    gene; the rate and the cap per gene are set in the requirements step.
-  - Output: per-variant rows go to the export; the model receives
-    per-gene counts only (n variants, n with a Japanese frequency, n
-    common in Japan above a threshold to decide).
+  - *Gene list* (implemented 2026-12-07 as `function:togovar_gene_clinical`,
+    `src/ops/registry.ts`, `src/fetch/togovar.ts`; defaults pending the
+    monthly meeting): a gene has far too many variants to list (ALDH2
+    alone has 27,895 per the MIE `gene_variants` example), so a gene input
+    (HGNC ID column; gene symbols go through `resolve:gene_symbol` first)
+    adds counts to the table and puts the variants in the export. Per
+    gene: variants with ClinVar significance pathogenic or likely
+    pathogenic (TogoVar REST, `gene` and `significance` with source
+    `clinvar`, as in TogoMCP's `togovar_search_variant`), each with
+    Japanese-population frequencies and gnomAD genomes. One gene per
+    batch, pages of 1,000 with integer offsets. Cap: 10,000 variants per
+    gene. The API returns rows in position order with no other sort, so a
+    cap cuts one end of the gene arbitrarily; it is set above real genes
+    (ClinVar P/LP on 2026-12-07: BRCA2 5,661, BRCA1 4,172), and after
+    10,000 rows one more row is asked for with the key form of `offset`;
+    if there is one, the gene is marked as cut (first 10,000 in position
+    order) in the table, the summary and the export. Variants without any
+    frequency are kept (BRCA2: ToMMo 100, gnomAD genomes 172).
+  - Frequencies (decided 2026-12-07 with DBCLS): whether a difference
+    is "large" depends on the purpose and the variant, so TogoBridge sets
+    no threshold and makes no "common in Japan" call. Screening for large
+    differences is better done in the TogoVar site's Advanced Search; the
+    guide and the tool text point there. TogoBridge exports, per variant,
+    the material for a researcher's judgment:
+    - Japanese panels: JGA (`jga_wes`, `jga_snp`), ToMMo (`tommo`), BBJ
+      (`bbj1k`, `bbj2k`), GEM-J (`gem_j_wga`), NCBN (`ncbn`). Not JoGo.
+      `bbj1k` / `bbj2k` carry the same numbers as `jga_wgs.jgad000758` /
+      `jgad000868` (rs671, 2026-12-07), so the `jga_wgs*` panels are not
+      used. Each panel, the number of panels with data, min and max.
+      Agreement among panels is not judged by a rule (it cannot be put as
+      a ratio).
+    - gnomAD genomes overall (`gnomad_genomes`) for now, and the
+      Japanese/gnomAD ratios for the Japanese min and max.
+  - Output (operation output mode `counts`): per row of the table,
+    `plp_n` (P/LP variants), `plp_with_jp_af`, `plp_with_gnomad_af` and
+    `plp_capped`; the row count is unchanged. Per-variant rows go to the
+    export's 変異 sheet. The model receives these counts summed over the
+    table's genes (summarize), never per gene: a per-gene count would name
+    the gene (hard rule 1).
+  - The variant-list recipe (§5.3) gets the same panels and columns.
 - **ID → ID**: TogoID API, batched, 1:N preserved.
 
 ### 5.5 Operations (implemented 2026-12-01)

@@ -151,3 +151,25 @@ describe.skipIf(!live)('Reactome pathways (live, RDF Portal)', () => {
     expect(res.results.get('P04637')!.length).toBeGreaterThan(0);
   });
 });
+
+describe.skipIf(!live)('ClinVar P/LP variants of a gene (live, TogoVar REST)', () => {
+  it('pages BRCA2 to the end without cutting it; ALDH2 has rs671 with Japanese frequencies', { timeout: 300_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const op = findOperation('function:togovar_gene_clinical', 'hgnc_id', { recipes: [] } as unknown as Bundle)!;
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const res = await runOperation({ op, steps: planSteps(op, {}), items: ['HGNC:1101', 'HGNC:404'], storeRoot: root, client });
+    expect(res.state, JSON.stringify(res.steps.flatMap((s) => s.batches).map((b) => [b.status, b.error_kind, b.http_status, b.attempts]))).toBe('done');
+    // BRCA2: 5,661 ClinVar P/LP variants on 2026-12-07; well under the cap.
+    const brca2 = res.results.get('HGNC:1101')!;
+    expect(brca2.length).toBeGreaterThan(5000);
+    expect(brca2.length).toBeLessThan(10_000);
+    expect(brca2.some((r) => r['capped'])).toBe(false);
+    expect(brca2.filter((r) => r['tommo_af']).length).toBeGreaterThan(50);
+    const rs671 = res.results.get('HGNC:404')!.find((r) => r['variant'] === '12-111803962-G-A')!;
+    expect(rs671['clinvar_significance']).toContain('P');
+    expect(Number(rs671['jp_n_panels'])).toBeGreaterThanOrEqual(5);
+    expect(Number(rs671['jp_min_gnomad_ratio'])).toBeGreaterThan(10);
+  });
+});
