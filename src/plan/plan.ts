@@ -12,14 +12,14 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, openSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { planSteps, type PlanStep } from '../ops/execute.js';
 import type { Operation, OpKind } from '../ops/types.js';
 import { partitionItems } from '../recipes/bind.js';
 import type { ColumnKind } from '../table/classify.js';
-import { getPlansDir } from '../workspace.js';
+import { getPlansDir, replaceFile } from '../workspace.js';
 import { appendSendLog } from './sendlog.js';
 
 export type { PlanStep };
@@ -121,7 +121,7 @@ export async function writePlan(plan: Plan): Promise<void> {
   plan.updated_at = new Date().toISOString();
   const tmp = `${path}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
   await writeFile(tmp, JSON.stringify(plan, null, 1), 'utf8');
-  await rename(tmp, path);
+  await replaceFile(tmp, path);
 }
 
 export async function listPlans(): Promise<Plan[]> {

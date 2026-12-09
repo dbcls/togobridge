@@ -207,7 +207,7 @@ describe('plans', () => {
     hits = 0;
     const c = await connect();
     const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
-    const { stdout } = await promisify(execFile)(join('node_modules', '.bin', 'tsx'), ['tests/helpers/run-plan.ts', id], { env: process.env });
+    const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'tests/helpers/run-plan.ts', id], { env: process.env });
     const child = JSON.parse(stdout) as { state: string; pid: number };
     expect(child.state).toBe('done');
     expect(child.pid).not.toBe(process.pid);

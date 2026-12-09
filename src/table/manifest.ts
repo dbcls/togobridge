@@ -10,11 +10,11 @@
  * (CLAUDE.md hard rule 7): see `sendableColumns()`.
  */
 
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
-import { getManifestsDir } from '../workspace.js';
+import { getManifestsDir, replaceFile } from '../workspace.js';
 import type { ColumnKind, ColumnRole, Confidence } from './classify.js';
 
 export interface ColumnEntry {
@@ -75,7 +75,7 @@ export async function writeManifest(m: Manifest): Promise<void> {
   };
   const tmp = `${pathFor(dir, m.table)}.tmp.${process.pid}.${Date.now()}`;
   await writeFile(tmp, stringifyYaml(clean), 'utf8');
-  await rename(tmp, pathFor(dir, m.table));
+  await replaceFile(tmp, pathFor(dir, m.table));
 }
 
 /** Columns whose values may leave the machine (hard rule 7). */

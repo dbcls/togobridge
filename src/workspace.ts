@@ -15,7 +15,7 @@
  * from the user's `workspace_dir` setting in Claude Desktop's UI.
  */
 
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 
@@ -109,4 +109,24 @@ export function getSendLogDir(): Promise<string> {
 /** Cached recipe index and recipe files, see docs/specs.md §5.1. */
 export function getRecipesDir(): Promise<string> {
   return subdir('recipes');
+}
+
+/**
+ * Replace `to` with `from` (write-then-rename). POSIX rename replaces
+ * atomically even while another process reads `to`; Windows refuses with
+ * EPERM / EBUSY / EACCES while the file is open (the send view polls the
+ * plan during a background run; windows-latest CI, 2026-12-09), so retry
+ * for up to about 3 s.
+ */
+export async function replaceFile(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') || i >= 60) throw e;
+      await new Promise((r) => setTimeout(r, 10 + Math.min(i, 10) * 5));
+    }
+  }
 }

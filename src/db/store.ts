@@ -28,9 +28,11 @@
  * after LOCK_STALE_MS (a crashed process).
  */
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
+
+import { replaceFile } from '../workspace.js';
 
 import type * as DuckDBWasm from '@duckdb/duckdb-wasm/blocking';
 
@@ -43,13 +45,21 @@ const LOCK_STALE_MS = 60_000;
 const LOCK_WAIT_MS = 30_000;
 
 let _mod: DuckDBModule | null = null;
-let _db: Bindings | null = null;
+let _db: Promise<Bindings> | null = null;
 
-async function bindings(): Promise<Bindings> {
-  if (_db) return _db;
+/** One DuckDB-WASM instance per process, set up once (concurrent first calls share it). */
+function bindings(): Promise<Bindings> {
+  _db ??= load().catch((e: unknown) => {
+    _db = null; // let a later call try again
+    throw e;
+  });
+  return _db;
+}
+
+async function load(): Promise<Bindings> {
   _mod ??= (await import('@duckdb/duckdb-wasm/blocking')) as DuckDBModule;
   const dist = dirname(createRequire(import.meta.url).resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm'));
-  _db = await _mod.createDuckDB(
+  const db = await _mod.createDuckDB(
     {
       mvp: { mainModule: join(dist, 'duckdb-mvp.wasm'), mainWorker: join(dist, 'duckdb-node-mvp.worker.cjs') },
       eh: { mainModule: join(dist, 'duckdb-eh.wasm'), mainWorker: join(dist, 'duckdb-node-eh.worker.cjs') },
@@ -57,8 +67,48 @@ async function bindings(): Promise<Bindings> {
     new _mod.ConsoleLogger(_mod.LogLevel.WARNING),
     _mod.NODE_RUNTIME,
   );
-  await _db.instantiate(() => {});
-  return _db;
+  await db.instantiate(() => {});
+  return db;
+}
+
+/**
+ * Close the file handles DuckDB-WASM's Node runtime still holds. Its
+ * closeFile only closes a handle whose file info is still cached, so the
+ * handles of IMPORTed files stay open ("IMPORT leaves read handles open").
+ * POSIX does not care; Windows refuses to delete an open file, so old
+ * generations could not be removed and every later write failed
+ * (windows-latest CI, 2026-12-09). Each call uses a fresh database, so
+ * nothing is open once a call is done.
+ */
+function releaseFiles(): void {
+  const rt = _mod?.NODE_RUNTIME as unknown as { _files?: Map<string, unknown>; _filesById?: Map<number, unknown> } | undefined;
+  if (!rt) return;
+  const fds = new Set<unknown>([...(rt._filesById?.values() ?? []), ...(rt._files?.values() ?? [])]);
+  rt._filesById?.clear();
+  rt._files?.clear();
+  for (const fd of fds) {
+    if (typeof fd !== 'number') continue;
+    try {
+      closeSync(fd);
+    } catch {
+      // already closed
+    }
+  }
+}
+
+/**
+ * Store calls run one at a time within a process: they share the one
+ * DuckDB instance, and each starts with db.reset(). Concurrent calls (the
+ * host may send several; the send view polls while a tool runs) crashed
+ * inside WASM ("table index is out of bounds"). Processes are kept apart by
+ * the workspace lock.
+ */
+let _queue: Promise<unknown> = Promise.resolve();
+
+function serialized<T>(job: () => Promise<T>): Promise<T> {
+  const run = _queue.then(job, job);
+  _queue = run.catch(() => undefined);
+  return run;
 }
 
 /** A fresh, empty in-memory database for one call. */
@@ -157,28 +207,20 @@ async function acquireLock(root: string): Promise<() => void> {
   }
 }
 
+/**
+ * Best effort: on Windows a generation another process is reading cannot
+ * be deleted (EPERM / ENOTEMPTY). It is left for a later write; a failed
+ * clean-up must not fail the write that has already been published.
+ */
 function collectOld(root: string, current: number): void {
   for (const name of readdirSync(root)) {
     const m = /^gen-(\d+)$/.exec(name);
     if (m && Number(m[1]) <= current - KEEP_GENERATIONS) {
-      rmSync(join(root, name), { recursive: true, force: true });
-    }
-  }
-}
-
-/**
- * Windows refuses to replace a file another process has open (EPERM /
- * EBUSY); retry briefly. POSIX rename replaces atomically.
- */
-async function renameRetry(from: string, to: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    try {
-      renameSync(from, to);
-      return;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if ((code !== 'EPERM' && code !== 'EBUSY') || i >= 50) throw e;
-      await sleep(20);
+      try {
+        rmSync(join(root, name), { recursive: true, force: true });
+      } catch (e) {
+        console.error(`[TogoBridge] could not remove ${name} yet: ${(e as NodeJS.ErrnoException).code ?? e}`);
+      }
     }
   }
 }
@@ -188,7 +230,11 @@ async function renameRetry(from: string, to: string): Promise<void> {
  * KEEP_GENERATIONS while we import, the generation may vanish under us;
  * retry once on the then-current generation.
  */
-export async function withRead<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+export function withRead<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  return serialized(() => readOnce(root, fn));
+}
+
+async function readOnce<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
   mkdirSync(root, { recursive: true });
   for (let attempt = 0; ; attempt++) {
     const con = await freshConnection();
@@ -202,31 +248,39 @@ export async function withRead<T>(root: string, fn: (con: Connection) => T | Pro
       return await fn(con);
     } finally {
       con.close();
+      releaseFiles();
     }
   }
 }
 
 /** Mutating call: lock, load latest, change, publish a new generation. */
-export async function withWrite<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+export function withWrite<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  return serialized(() => writeOnce(root, fn));
+}
+
+async function writeOnce<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
   mkdirSync(root, { recursive: true });
   const release = await acquireLock(root);
   try {
     const gen = currentGeneration(root);
+    const next = gen + 1;
     const con = await freshConnection();
+    let published = false;
     try {
       importGeneration(con, root, gen);
       const result = await fn(con);
-      const next = gen + 1;
       const dir = genDir(root, next);
       if (existsSync(dir)) rmSync(dir, { recursive: true, force: true }); // leftover of a crash
       con.query(`EXPORT DATABASE ${sq(slashPath(dir))} (FORMAT CSV)`);
       const tmp = join(root, `CURRENT.tmp.${process.pid}`);
       writeFileSync(tmp, String(next));
-      await renameRetry(tmp, join(root, 'CURRENT'));
-      collectOld(root, next);
+      await replaceFile(tmp, join(root, 'CURRENT'));
+      published = true;
       return result;
     } finally {
       con.close();
+      releaseFiles(); // before collectOld: Windows cannot delete open files
+      if (published) collectOld(root, next);
     }
   } finally {
     release();

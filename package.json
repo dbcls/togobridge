@@ -1,6 +1,6 @@
 {
   "name": "togobridge",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "Local MCP server (MCPB) that joins a researcher's own Excel/CSV table with RDF Portal data on their machine; only short summaries reach the model.",
   "type": "module",
   "main": "dist/index.js",
@@ -13,8 +13,8 @@
     "build": "tsc && node scripts/build-ui.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "validate": "node_modules/.bin/mcpb validate manifest.json",
-    "pack": "npm run build && node_modules/.bin/mcpb pack . togobridge.mcpb && node_modules/.bin/mcpb clean togobridge.mcpb && node_modules/.bin/mcpb info togobridge.mcpb",
+    "validate": "mcpb validate manifest.json",
+    "pack": "npm run build && mcpb pack . togobridge.mcpb && mcpb clean togobridge.mcpb && mcpb info togobridge.mcpb",
     "clean": "rm -rf dist togobridge.mcpb",
     "smoke": "node scripts/smoke-mcpb.mjs",
     "recipes": "node scripts/build-recipes.mjs",
