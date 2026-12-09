@@ -7,7 +7,14 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Claude Desktop runs the bundle on macOS and Windows 11; Linux is the
+    # reference. Windows paths broke open_table in 0.0.9 with all tests green
+    # on Linux.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +45,7 @@ jobs:
         run: npm run smoke
 
       - name: Upload .mcpb artifact
+        if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
           name: togobridge-${{ github.sha }}.mcpb
