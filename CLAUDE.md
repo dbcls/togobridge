@@ -191,7 +191,13 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   `db.open({ path })`; only `EXPORT DATABASE` / `IMPORT DATABASE` reach
   disk. Do not switch to file-backed databases.
 - **IMPORT leaves read handles open**, so re-EXPORT to the same directory
-  fails. Export to a sibling temp dir and swap with rename.
+  fails, and on Windows the generation cannot be deleted. Generations are
+  never reused, and `releaseFiles` (`src/db/store.ts`) closes leftover
+  handles after every call.
+- **One DuckDB-WASM instance per process, used by one call at a time**
+  (`serialized` in `src/db/store.ts`): concurrent calls crashed inside WASM.
+- **Windows refuses to replace an open file**: replace files with
+  `replaceFile` (`src/workspace.ts`), not `rename`. CI runs on Windows.
 - **DuckDB-WASM resolves every file it reads through fast-glob**: `\`
   (Windows separators) and `( [ {` in a path match nothing ("No files
   found"), and DuckDB expands `{…}` itself. Pass read paths through
@@ -290,4 +296,5 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals
   only in model text, 変異 sheet 14,878 rows. Cap and defaults to confirm at
   the monthly meeting.
-- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done).
+- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done; the
+  test suite, including the two-process tests, passes on the `windows-latest` CI runner since 0.0.11).

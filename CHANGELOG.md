@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-09
+
+### Fixed
+- Windows: after a few operations every write failed (`ENOTEMPTY` /
+  `EPERM`). DuckDB-WASM's Node runtime leaves the handles of imported
+  files open, and Windows cannot delete open files, so removing old
+  snapshot generations failed and took the write with it. Leftover
+  handles are now closed after every store call, and removing old
+  generations is best effort.
+- Windows: replacing a plan, a column manifest or the store's `CURRENT`
+  file failed while another reader had it open (the send view polls the
+  plan during a run). Retried for up to about 3 s (`replaceFile` in
+  `src/workspace.ts`).
+- Concurrent tool calls in one server process crashed inside DuckDB-WASM
+  ("table index is out of bounds"). Store calls now run one at a time
+  within a process, and the DuckDB instance is created once.
+
+### Changed
+- CI runs on Linux, macOS and Windows. The smoke test opens a table twice
+  from the unpacked bundle, under a folder named like a OneDrive folder
+  with brackets.
+- npm scripts call `mcpb` by name (Windows `cmd.exe` cannot run
+  `node_modules/.bin/mcpb`). `.gitattributes`: LF on checkout.
+
 ## [0.0.10] - 2026-12-08
 
 ### Fixed
