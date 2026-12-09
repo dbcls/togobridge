@@ -28,9 +28,11 @@
  * after LOCK_STALE_MS (a crashed process).
  */
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
+
+import { replaceFile } from '../workspace.js';
 
 import type * as DuckDBWasm from '@duckdb/duckdb-wasm/blocking';
 
@@ -201,23 +203,6 @@ function collectOld(root: string, current: number): void {
 }
 
 /**
- * Windows refuses to replace a file another process has open (EPERM /
- * EBUSY); retry briefly. POSIX rename replaces atomically.
- */
-async function renameRetry(from: string, to: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    try {
-      renameSync(from, to);
-      return;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if ((code !== 'EPERM' && code !== 'EBUSY') || i >= 50) throw e;
-      await sleep(20);
-    }
-  }
-}
-
-/**
  * Read-only call: latest snapshot, no lock. If writers advance past
  * KEEP_GENERATIONS while we import, the generation may vanish under us;
  * retry once on the then-current generation.
@@ -258,7 +243,7 @@ export async function withWrite<T>(root: string, fn: (con: Connection) => T | Pr
       con.query(`EXPORT DATABASE ${sq(slashPath(dir))} (FORMAT CSV)`);
       const tmp = join(root, `CURRENT.tmp.${process.pid}`);
       writeFileSync(tmp, String(next));
-      await renameRetry(tmp, join(root, 'CURRENT'));
+      await replaceFile(tmp, join(root, 'CURRENT'));
       published = true;
       return result;
     } finally {
