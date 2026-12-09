@@ -165,8 +165,10 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 
 ## Known pitfalls (carried over from the prototype)
 
-- **MCPB CLI**: run `node_modules/.bin/mcpb` (plain `npx mcpb` resolves to
-  another package). Run `mcpb clean` after `mcpb pack`.
+- **MCPB CLI**: plain `npx mcpb` resolves to another package. In npm
+  scripts write `mcpb` (npm puts `node_modules/.bin` first on PATH);
+  `node_modules/.bin/mcpb` does not run under Windows `cmd.exe`. By hand,
+  run `node_modules/.bin/mcpb`. Run `mcpb clean` after `mcpb pack`.
 - **`manifest_version`**: `"0.3"` (checked 2026-11-26: MANIFEST.md names
   0.3 as current; CLI 2.1.2 also accepts the experimental 0.4, which only
   adds the Python `uv` server type).
