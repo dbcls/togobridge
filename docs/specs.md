@@ -530,7 +530,10 @@ renders inline in Claude Desktop; tools with `visibility: ["app"]` are
 hidden from the model; data the view fetches through them did not reach
 the model, and Claude Desktop refuses chat calls to a local connector's
 widget tools. No display-permission prompt appeared, and no `ui.domain`
-or CSP entry was needed. Windows 11 and offline XLSX remain to check.
+or CSP entry was needed. Windows 11 (0.0.11, 2026-12-09): the column
+view renders and confirms in Claude Desktop, and a plan confirmed in the
+send view ran (`examples/deg_list`); the send view's details remain to
+record (`docs/windows_check.md`). Offline XLSX remains to check.
 
 - `plan_fetch` carries `_meta.ui.resourceUri` pointing at a **versioned**
   view URI, `ui://togobridge/confirm-<package version>.html`. Claude
@@ -605,6 +608,11 @@ Two processes may serve one workspace at the same time. Consequences:
   prototype design kept 30 of 60 (second process crashed with
   `ENOTEMPTY`); `store.ts` kept 60 of 60, median 27 ms per write. To repeat
   on Windows 11 (rename semantics differ: retried on EPERM/EBUSY).
+  Since 0.0.11 the test suite, two-process tests included, runs on the
+  `windows-latest` CI runner; it found that Windows cannot delete files
+  DuckDB-WASM left open, nor replace a file a reader has open
+  (`releaseFiles`, `replaceFile`; CHANGELOG 0.0.11). A run on a real
+  Windows 11 machine is still to do.
 - All tools use `withRead` / `withWrite`; the prototype's `duck.ts` and
   its tests were removed on 2026-12-01 (`scripts/multiproc/` now runs the
   `store` design only).
@@ -764,5 +772,5 @@ Implemented (2026-12-01):
 4. ~~HGNC alias source~~: resolved, HGNC REST (§5.4). ~~Compound names~~: resolved, `chembl/molecule_name_resolve`.
 5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
 6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
-7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11 to check.
-8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); checked on Linux and macOS, Windows 11 to do.
+7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11: works (0.0.11, 2026-12-09), send view details to record.
+8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); checked on Linux and macOS; Windows on the CI runner since 0.0.11, a real Windows 11 machine to do.
