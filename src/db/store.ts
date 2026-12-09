@@ -45,13 +45,21 @@ const LOCK_STALE_MS = 60_000;
 const LOCK_WAIT_MS = 30_000;
 
 let _mod: DuckDBModule | null = null;
-let _db: Bindings | null = null;
+let _db: Promise<Bindings> | null = null;
 
-async function bindings(): Promise<Bindings> {
-  if (_db) return _db;
+/** One DuckDB-WASM instance per process, set up once (concurrent first calls share it). */
+function bindings(): Promise<Bindings> {
+  _db ??= load().catch((e: unknown) => {
+    _db = null; // let a later call try again
+    throw e;
+  });
+  return _db;
+}
+
+async function load(): Promise<Bindings> {
   _mod ??= (await import('@duckdb/duckdb-wasm/blocking')) as DuckDBModule;
   const dist = dirname(createRequire(import.meta.url).resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm'));
-  _db = await _mod.createDuckDB(
+  const db = await _mod.createDuckDB(
     {
       mvp: { mainModule: join(dist, 'duckdb-mvp.wasm'), mainWorker: join(dist, 'duckdb-node-mvp.worker.cjs') },
       eh: { mainModule: join(dist, 'duckdb-eh.wasm'), mainWorker: join(dist, 'duckdb-node-eh.worker.cjs') },
@@ -59,8 +67,8 @@ async function bindings(): Promise<Bindings> {
     new _mod.ConsoleLogger(_mod.LogLevel.WARNING),
     _mod.NODE_RUNTIME,
   );
-  await _db.instantiate(() => {});
-  return _db;
+  await db.instantiate(() => {});
+  return db;
 }
 
 /**
@@ -86,6 +94,21 @@ function releaseFiles(): void {
       // already closed
     }
   }
+}
+
+/**
+ * Store calls run one at a time within a process: they share the one
+ * DuckDB instance, and each starts with db.reset(). Concurrent calls (the
+ * host may send several; the send view polls while a tool runs) crashed
+ * inside WASM ("table index is out of bounds"). Processes are kept apart by
+ * the workspace lock.
+ */
+let _queue: Promise<unknown> = Promise.resolve();
+
+function serialized<T>(job: () => Promise<T>): Promise<T> {
+  const run = _queue.then(job, job);
+  _queue = run.catch(() => undefined);
+  return run;
 }
 
 /** A fresh, empty in-memory database for one call. */
@@ -207,7 +230,11 @@ function collectOld(root: string, current: number): void {
  * KEEP_GENERATIONS while we import, the generation may vanish under us;
  * retry once on the then-current generation.
  */
-export async function withRead<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+export function withRead<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  return serialized(() => readOnce(root, fn));
+}
+
+async function readOnce<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
   mkdirSync(root, { recursive: true });
   for (let attempt = 0; ; attempt++) {
     const con = await freshConnection();
@@ -227,7 +254,11 @@ export async function withRead<T>(root: string, fn: (con: Connection) => T | Pro
 }
 
 /** Mutating call: lock, load latest, change, publish a new generation. */
-export async function withWrite<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+export function withWrite<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
+  return serialized(() => writeOnce(root, fn));
+}
+
+async function writeOnce<T>(root: string, fn: (con: Connection) => T | Promise<T>): Promise<T> {
   mkdirSync(root, { recursive: true });
   const release = await acquireLock(root);
   try {

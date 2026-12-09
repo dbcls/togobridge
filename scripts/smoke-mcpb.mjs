@@ -44,7 +44,7 @@ send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
 send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'open_table', arguments: { path: csv } } });
 send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'open_table', arguments: { path: csv } } });
 const deadline = Date.now() + 60000;
-while (!seen.has(4) && Date.now() < deadline && p.exitCode === null) await new Promise((r) => setTimeout(r, 100));
+while (!(seen.has(3) && seen.has(4)) && Date.now() < deadline && p.exitCode === null) await new Promise((r) => setTimeout(r, 100));
 p.kill();
 const tools = seen.get(2)?.result?.tools;
 if (!tools?.length) {

@@ -1,0 +1,6 @@
+# LF everywhere: recipes/bundle.json is checked byte for byte against a
+# rebuild, and Windows checkouts would otherwise turn recipes into CRLF.
+* text=auto eol=lf
+*.xlsx binary
+*.png binary
+*.mcpb binary

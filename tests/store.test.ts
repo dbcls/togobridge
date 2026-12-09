@@ -37,6 +37,22 @@ describe('store (multi-process-safe snapshots)', () => {
     await withWrite(root, (con) => { con.query('INSERT INTO t VALUES (99)'); });
     expect(existsSync(lock)).toBe(false);
   });
+
+  it('runs concurrent calls in one process one at a time', async () => {
+    // The host may send several calls at once; they share one DuckDB-WASM
+    // instance, and concurrent use crashed inside WASM.
+    const r2 = mkdtempSync(join(tmpdir(), 'togobridge-store-conc-'));
+    await withWrite(r2, (con) => { con.query('CREATE TABLE c (x INTEGER)'); });
+    const jobs: Promise<unknown>[] = [];
+    for (let i = 0; i < 20; i++) {
+      jobs.push(withWrite(r2, (con) => { con.query(`INSERT INTO c VALUES (${i})`); }));
+      jobs.push(withRead(r2, (con) => con.query('SELECT COUNT(*) FROM c').toArray().length));
+    }
+    const settled = await Promise.allSettled(jobs);
+    expect(settled.filter((s) => s.status === 'rejected')).toEqual([]);
+    const n = await withRead(r2, (con) => Number(con.query('SELECT COUNT(*) AS n FROM c').toArray()[0].toJSON().n));
+    expect(n).toBe(20);
+  });
 });
 
 afterAll(() => {});
