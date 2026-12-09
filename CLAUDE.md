@@ -213,8 +213,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   server unexpanded (macOS, 2026-12-04). `src/workspace.ts` expands the
   MCPB path variables itself. The manifest's `tools` list is what the
   install screen shows; keep it in step with the registered tools.
-- **Windows**: double-clicking `.mcpb` did not install in the prototype's
-  tests; install from Claude Desktop's extension settings.
+- **Windows**: double-clicking `.mcpb` does not install (prototype; again
+  with 0.0.10 on Windows 11, 2026-12-08: Windows asks which app should open
+  it); install from Claude Desktop's extension settings.
 - **XLSX via the DuckDB `excel` extension is unverified under WASM in
   Claude Desktop** (needs a network extension download). Default to a
   pure-JS reader (specs §4.1).
@@ -296,5 +297,13 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals
   only in model text, 変異 sheet 14,878 rows. Cap and defaults to confirm at
   the monthly meeting.
-- [ ] Windows 11 spike run; offline XLSX; repeat the two-process test on Windows 11 (Linux and macOS done; the
-  test suite, including the two-process tests, passes on the `windows-latest` CI runner since 0.0.11).
+- [ ] Windows 11 in Claude Desktop. Done (山本さん, 0.0.11, 2026-12-09):
+  example 2 (`examples/deg_list`) end to end from a OneDrive folder with
+  a Japanese name (`ドキュメント`): install, column view (MCP Apps renders
+  and confirms), Reactome and GO sends (16/16), `summarize`, xlsx export;
+  no table values in model text. 0.0.9 and 0.0.10 failed there (paths,
+  then file handles; fixed in 0.0.10/0.0.11). To do: the rest of
+  `docs/windows_check.md` (send view, the xlsx in Excel, examples 1 and
+  3, Shift_JIS and XLSX input), offline XLSX, the two-process test on a
+  real machine (the test suite, two-process tests included, passes on the
+  `windows-latest` CI runner since 0.0.11).
