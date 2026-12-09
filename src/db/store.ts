@@ -61,6 +61,31 @@ async function bindings(): Promise<Bindings> {
   return _db;
 }
 
+/**
+ * Close the file handles DuckDB-WASM's Node runtime still holds. Its
+ * closeFile only closes a handle whose file info is still cached, so the
+ * handles of IMPORTed files stay open ("IMPORT leaves read handles open").
+ * POSIX does not care; Windows refuses to delete an open file, so old
+ * generations could not be removed and every later write failed
+ * (windows-latest CI, 2026-12-09). Each call uses a fresh database, so
+ * nothing is open once a call is done.
+ */
+function releaseFiles(): void {
+  const rt = _mod?.NODE_RUNTIME as unknown as { _files?: Map<string, unknown>; _filesById?: Map<number, unknown> } | undefined;
+  if (!rt) return;
+  const fds = new Set<unknown>([...(rt._filesById?.values() ?? []), ...(rt._files?.values() ?? [])]);
+  rt._filesById?.clear();
+  rt._files?.clear();
+  for (const fd of fds) {
+    if (typeof fd !== 'number') continue;
+    try {
+      closeSync(fd);
+    } catch {
+      // already closed
+    }
+  }
+}
+
 /** A fresh, empty in-memory database for one call. */
 async function freshConnection(): Promise<Connection> {
   const db = await bindings();
@@ -157,11 +182,20 @@ async function acquireLock(root: string): Promise<() => void> {
   }
 }
 
+/**
+ * Best effort: on Windows a generation another process is reading cannot
+ * be deleted (EPERM / ENOTEMPTY). It is left for a later write; a failed
+ * clean-up must not fail the write that has already been published.
+ */
 function collectOld(root: string, current: number): void {
   for (const name of readdirSync(root)) {
     const m = /^gen-(\d+)$/.exec(name);
     if (m && Number(m[1]) <= current - KEEP_GENERATIONS) {
-      rmSync(join(root, name), { recursive: true, force: true });
+      try {
+        rmSync(join(root, name), { recursive: true, force: true });
+      } catch (e) {
+        console.error(`[TogoBridge] could not remove ${name} yet: ${(e as NodeJS.ErrnoException).code ?? e}`);
+      }
     }
   }
 }
@@ -202,6 +236,7 @@ export async function withRead<T>(root: string, fn: (con: Connection) => T | Pro
       return await fn(con);
     } finally {
       con.close();
+      releaseFiles();
     }
   }
 }
@@ -212,21 +247,24 @@ export async function withWrite<T>(root: string, fn: (con: Connection) => T | Pr
   const release = await acquireLock(root);
   try {
     const gen = currentGeneration(root);
+    const next = gen + 1;
     const con = await freshConnection();
+    let published = false;
     try {
       importGeneration(con, root, gen);
       const result = await fn(con);
-      const next = gen + 1;
       const dir = genDir(root, next);
       if (existsSync(dir)) rmSync(dir, { recursive: true, force: true }); // leftover of a crash
       con.query(`EXPORT DATABASE ${sq(slashPath(dir))} (FORMAT CSV)`);
       const tmp = join(root, `CURRENT.tmp.${process.pid}`);
       writeFileSync(tmp, String(next));
       await renameRetry(tmp, join(root, 'CURRENT'));
-      collectOld(root, next);
+      published = true;
       return result;
     } finally {
       con.close();
+      releaseFiles(); // before collectOld: Windows cannot delete open files
+      if (published) collectOld(root, next);
     }
   } finally {
     release();

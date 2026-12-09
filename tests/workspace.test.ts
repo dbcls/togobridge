@@ -1,8 +1,9 @@
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { expandWorkspacePath } from '../src/workspace.js';
 
-const home = join(sep, 'Users', 'someone');
+// resolve: on Windows a rooted path gets the current drive (D:\Users\someone).
+const home = resolve(sep, 'Users', 'someone');
 
 describe('expandWorkspacePath', () => {
   it('expands a saved literal ${HOME} (Claude Desktop stores the default unexpanded)', () => {
@@ -21,7 +22,7 @@ describe('expandWorkspacePath', () => {
   });
 
   it('keeps absolute paths and takes relative ones from home, not cwd', () => {
-    const abs = join(sep, 'data', 'tb');
+    const abs = resolve(sep, 'data', 'tb');
     expect(expandWorkspacePath(abs, home)).toBe(abs);
     expect(expandWorkspacePath('tb', home)).toBe(join(home, 'tb'));
   });
