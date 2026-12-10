@@ -15,7 +15,30 @@ import { getStoreDir } from '../workspace.js';
 import { STATE_LABEL_JA } from './messages.js';
 import { respond } from './result.js';
 
-const MAX_LISTED = 30;
+/**
+ * Byte budgets for the two lists. Together with the version line and the
+ * headers they stay under MODEL_RESULT_MAX_BYTES (2048) whatever the
+ * number of tables and plans or the length of their names.
+ */
+const TABLES_BUDGET = 900;
+const PLANS_BUDGET = 900;
+const MAX_LINE_CHARS = 120;
+
+const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
+
+/** As many lines as fit in `budget` bytes (each cut to MAX_LINE_CHARS), in order. */
+function fit(lines: readonly string[], budget: number): string[] {
+  const out: string[] = [];
+  let used = 0;
+  for (const raw of lines) {
+    const line = raw.length > MAX_LINE_CHARS ? `${raw.slice(0, MAX_LINE_CHARS - 1)}…` : raw;
+    const b = bytes(line) + 1;
+    if (used + b > budget) break;
+    out.push(line);
+    used += b;
+  }
+  return out;
+}
 
 export interface WorkTable {
   name: string;
@@ -42,24 +65,27 @@ export async function listTables(): Promise<WorkTable[]> {
   return out;
 }
 
-export function formatTables(tables: WorkTable[]): string {
+export function formatTables(tables: WorkTable[], budget: number = TABLES_BUDGET): string {
   if (tables.length === 0) return '作業中の表はありません。open_table でファイルを読み込んでください。';
   const state = (c: boolean | null) => (c === null ? '' : c ? '、列の役割は確定済み' : '、列の役割は未確定');
-  const shown = tables.slice(0, MAX_LISTED).map((t) => `- ${t.name}: ${t.rows}行${state(t.confirmed)}`);
-  const more = tables.length > MAX_LISTED ? `\n（ほか${tables.length - MAX_LISTED}件）` : '';
+  const shown = fit(tables.map((t) => `- ${t.name}: ${t.rows}行${state(t.confirmed)}`), budget);
+  const more = tables.length > shown.length ? `\n（ほか${tables.length - shown.length}件）` : '';
   return `作業中の表（${tables.length}件）\n${shown.join('\n')}${more}`;
 }
 
-const MAX_PLANS_LISTED = 15;
-
-export function formatPlans(plans: readonly Plan[]): string {
+export function formatPlans(plans: readonly Plan[], budget: number = PLANS_BUDGET): string {
   const live = plans.filter((p) => p.state !== 'discarded');
   if (live.length === 0) return '';
-  const shown = live
-    .slice(-MAX_PLANS_LISTED)
-    .map((p) => `- ${p.id}: ${p.op.id}（表 ${p.source.table}）${STATE_LABEL_JA[p.state]}、項目 ${p.counts.n_items}件`);
-  const more = live.length > MAX_PLANS_LISTED ? `\n（ほか${live.length - MAX_PLANS_LISTED}件）` : '';
-  return `送信計画（${live.length}件、新しいもの${Math.min(live.length, MAX_PLANS_LISTED)}件を表示）\n${shown.join('\n')}${more}`;
+  // Newest first while fitting, shown oldest first.
+  const lines = live.map((p) => `- ${p.id}: ${p.op.id}（表 ${p.source.table}）${STATE_LABEL_JA[p.state]}、項目 ${p.counts.n_items}件`);
+  const shown = fit([...lines].reverse(), budget).reverse();
+  const more = live.length > shown.length ? `\n（ほか${live.length - shown.length}件）` : '';
+  return `送信計画（${live.length}件、新しいもの${shown.length}件を表示）\n${shown.join('\n')}${more}`;
+}
+
+/** The whole model-visible text of list_work; bounded by the budgets above. */
+export function formatWork(tables: WorkTable[], plans: readonly Plan[]): string {
+  return [`TogoBridge ${VERSION}`, formatTables(tables), formatPlans(plans)].filter((s) => s.length > 0).join('\n\n');
 }
 
 export function registerListWork(server: McpServer): void {
@@ -74,8 +100,8 @@ export function registerListWork(server: McpServer): void {
     async () => {
       const all = await listPlans();
       // A run whose process is gone shows as partial (and can be resent).
-      const plans = formatPlans(await Promise.all(all.map(async (p) => (p.state === 'running' ? ((await reconcilePlan(p.id)) ?? p) : p))));
-      return respond('list_work', [`TogoBridge ${VERSION}`, formatTables(await listTables()), plans].filter((s) => s.length > 0).join('\n\n'));
+      const plans = await Promise.all(all.map(async (p) => (p.state === 'running' ? ((await reconcilePlan(p.id)) ?? p) : p)));
+      return respond('list_work', formatWork(await listTables(), plans));
     },
   );
 }
