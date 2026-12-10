@@ -216,6 +216,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
 - **Claude Desktop does not show an installed extension's version** (Windows,
   2026-12-10: a check ran an old build). Ask for `list_work` (first line) or
   the log's `version=` line.
+- **Windows: the settings save dialog shows boxed 「FSI」「PDI」「LRI」**
+  around the extension name and every setting (2026-12-10). Claude
+  Desktop's bidi isolates (U+2066–U+2069) rendered by a native dialog;
+  not in our manifest, saved values are clean. Cosmetic; reported to
+  Anthropic. Tell testers to press 保存 as usual.
 - **Windows**: double-clicking `.mcpb` does not install (prototype; again
   with 0.0.10 on Windows 11, 2026-12-08: Windows asks which app should open
   it); install from Claude Desktop's extension settings.
