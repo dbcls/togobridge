@@ -294,8 +294,11 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   export only on request, caseless wording, replicate → 分類, log-scale
   outliers, stale running text).
 - [ ] User guide in Japanese (handoff §4.7): draft in `docs/user_guide.md`
-  with macOS screenshots (`docs/images/`); the full send view while
-  running and a Windows 11 pass still to do.
+  with macOS screenshots (`docs/images/`). Windows 11 text added
+  (2026-12-10: install from settings, paths, Shift_JIS from Excel, the
+  settings dialog's FSI/PDI glyphs, version and logs). Still to do: the
+  full send view while running, Windows screenshots (without the
+  tester's username), the exact Windows menu labels for installing.
 - [x] Gene-list summary for example 3 (specs §5.4): `function:togovar_gene_clinical`
   (HGNC ID → ClinVar P/LP variants of the gene, TogoVar REST, paged, cap
   10,000 with a cut probe), operation output mode `counts` (counts in the
