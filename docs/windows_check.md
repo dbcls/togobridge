@@ -1,4 +1,4 @@
-# TogoBridge 0.0.12: Windows 11 での動作確認の手順
+# TogoBridge 0.0.13: Windows 11 での動作確認の手順
 
 TogoBridge は、これまで macOS でしか確かめていません。この手順で、Windows 11 の Claude Desktop で次の6点を確かめます。
 
@@ -24,7 +24,7 @@ TogoBridge は、これまで macOS でしか確かめていません。この�
 
 ### 0.2 ファイルを取ってくる
 
-1. https://github.com/dbcls/togobridge/releases/tag/v0.0.12 を開く。
+1. https://github.com/dbcls/togobridge/releases/tag/v0.0.13 を開く。
 2. 「Assets」から次の2つを保存する。
    - `togobridge.mcpb`
    - `Source code (zip)`
@@ -60,7 +60,7 @@ TogoBridge は、これまで macOS でしか確かめていません。この�
 | 1-4 | 「インストール」を押す。確認が出たら、もう一度「インストール」を押す | 「設定 TogoBridge」の画面が開くか |
 | 1-5 | 設定はそのままで「保存」を押す | 📷 設定の画面。作業用フォルダの欄に何と書かれているかを控える |
 | 1-6 | 拡張機能の一覧で TogoBridge を開く | 状態が有効か、エラーが出ていないか。道具が12個あるか |
-| 1-7 | 新しいチャットで `TogoBridge のバージョンを教えてください。` と送る | 「0.0.12」と答えるか。違う番号なら古い版が動いているので、1-1 からやり直す（Claude Desktop の画面には版が出ません） |
+| 1-7 | 新しいチャットで `TogoBridge のバージョンを教えてください。` と送る | 「0.0.13」と答えるか。違う番号なら古い版が動いているので、1-1 からやり直す（Claude Desktop の画面には版が出ません） |
 
 ---
 

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-10
+
+### Fixed
+- `list_work` failed with 「返答が大きすぎる」 in a workspace with many
+  tables or plans (33 plans here): it capped the number of lines, not their
+  bytes, and went over the 2048-byte cap on model text. The table and plan
+  lists are now fitted to a byte budget (newest plans first), with
+  「（ほか N件）」 for the rest. Also asking for the version failed this way.
+
 ## [0.0.12] - 2026-12-10
 
 ### Added
