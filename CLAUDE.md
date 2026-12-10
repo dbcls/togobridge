@@ -305,16 +305,18 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals
   only in model text, 変異 sheet 14,878 rows. Cap and defaults to confirm at
   the monthly meeting.
-- [ ] Windows 11 in Claude Desktop. Done (山本さん, 0.0.11, 2026-12-09):
-  example 2 (`examples/deg_list`) end to end from a OneDrive folder with
-  a Japanese name (`ドキュメント`): install, column view (MCP Apps renders
-  and confirms), Reactome and GO sends (16/16), `summarize`, xlsx export;
-  no table values in model text. 0.0.9 and 0.0.10 failed there (paths,
-  then file handles; fixed in 0.0.10/0.0.11). Chat X (2026-12-10, 0.0.11): an xlsx saved by Excel opens; with the
-  network off Claude itself cannot answer, so offline reading is not
-  shown there. Remaining check cut to the minimum (2026-12-10,
-  `docs/windows_check.md`): our xlsx in Excel, a Shift_JIS CSV saved by
-  Japanese Excel through example 3 (long background run), the send log.
-  Japanese folder names and two processes are left to CI
-  (`windows-latest`); examples 1 and the variant list are not repeated by
-  hand.
+- [x] Windows 11 in Claude Desktop (山本さん, OneDrive folder `ドキュメント`).
+  2026-12-09, 0.0.11: example 2 (`examples/deg_list`) end to end: install,
+  column view (MCP Apps renders and confirms), Reactome and GO sends
+  (16/16), `summarize`, xlsx export. 0.0.9 and 0.0.10 had failed there
+  (paths, then file handles). 2026-12-10, 0.0.13: an xlsx saved by Excel
+  opens; the exported xlsx opens in Excel; a Shift_JIS CSV saved by
+  Japanese Excel (header 「分類」) through example 3: 10/11 symbols
+  resolved, 14,878 variants (as on macOS), second plan 42 s, 変異 sheet
+  opens. Send log checked: no table values in model text (only a median
+  and a quartile that equal cell values; statistics are allowed), largest
+  text 1,035 bytes. Not shown by hand: offline reading (Claude itself needs
+  the network); Japanese folder names and two processes are left to CI
+  (`windows-latest`); examples 1 and the variant list not repeated. One
+  unexplained 「予期しないエラー」 from `open_table` (2026-12-10 03:47 UTC,
+  version unknown, succeeded on retry).
