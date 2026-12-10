@@ -307,7 +307,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   no table values in model text. 0.0.9 and 0.0.10 failed there (paths,
   then file handles; fixed in 0.0.10/0.0.11). Chat X (2026-12-10, 0.0.11): an xlsx saved by Excel opens; with the
   network off Claude itself cannot answer, so offline reading is not
-  shown there. To do: the rest of `docs/windows_check.md` (send view, the
-  xlsx in Excel, examples 1 and 3, Shift_JIS input), the two-process test on a
-  real machine (the test suite, two-process tests included, passes on the
-  `windows-latest` CI runner since 0.0.11).
+  shown there. Remaining check cut to the minimum (2026-12-10,
+  `docs/windows_check.md`): our xlsx in Excel, a Shift_JIS CSV saved by
+  Japanese Excel through example 3 (long background run), the send log.
+  Japanese folder names and two processes are left to CI
+  (`windows-latest`); examples 1 and the variant list are not repeated by
+  hand.
