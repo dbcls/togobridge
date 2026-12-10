@@ -308,6 +308,7 @@ describe('join, summarize, export (list recipe)', () => {
     const c = await connect();
     const r = await call(c, 'list_work', {});
     expect(r.text).not.toContain('_fetch_cache');
+    expect(r.text).toMatch(/^TogoBridge \d+\.\d+\.\d+/);
   });
 });
 

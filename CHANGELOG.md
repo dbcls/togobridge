@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-10
+
+### Added
+- The version is shown where a user can see it: `list_work` starts with
+  `TogoBridge <version>` (ask Claude 「TogoBridge のバージョンは？」), and the
+  startup line in the log carries `version=`. Claude Desktop does not show
+  the installed version of an extension; a Windows check had run an old
+  build without anyone noticing.
+- `docs/windows_check.md`: step 1-7 checks the version; logs are found with
+  「ログを表示」 in Claude Desktop's developer settings.
+
 ## [0.0.11] - 2026-12-09
 
 ### Fixed

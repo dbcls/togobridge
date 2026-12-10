@@ -34,7 +34,7 @@ process.on('unhandledRejection', (reason) => {
 
 async function main(): Promise<void> {
   console.error('[TogoBridge] startup begin');
-  console.error(`[TogoBridge] node=${process.version} platform=${process.platform} arch=${process.arch}`);
+  console.error(`[TogoBridge] version=${VERSION} node=${process.version} platform=${process.platform} arch=${process.arch}`);
   console.error(`[TogoBridge] cwd=${process.cwd()} workspace=${process.env['TOGOBRIDGE_WORKSPACE'] ?? '(unset)'}`);
   try {
     console.error(`[TogoBridge] workspace (expanded)=${expandWorkspacePath(process.env['TOGOBRIDGE_WORKSPACE'])}`);
