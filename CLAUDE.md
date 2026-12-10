@@ -213,6 +213,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   server unexpanded (macOS, 2026-12-04). `src/workspace.ts` expands the
   MCPB path variables itself. The manifest's `tools` list is what the
   install screen shows; keep it in step with the registered tools.
+- **Claude Desktop does not show an installed extension's version** (Windows,
+  2026-12-10: a check ran an old build). Ask for `list_work` (first line) or
+  the log's `version=` line.
 - **Windows**: double-clicking `.mcpb` does not install (prototype; again
   with 0.0.10 on Windows 11, 2026-12-08: Windows asks which app should open
   it); install from Claude Desktop's extension settings.
@@ -302,8 +305,9 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   a Japanese name (`ドキュメント`): install, column view (MCP Apps renders
   and confirms), Reactome and GO sends (16/16), `summarize`, xlsx export;
   no table values in model text. 0.0.9 and 0.0.10 failed there (paths,
-  then file handles; fixed in 0.0.10/0.0.11). To do: the rest of
-  `docs/windows_check.md` (send view, the xlsx in Excel, examples 1 and
-  3, Shift_JIS and XLSX input), offline XLSX, the two-process test on a
+  then file handles; fixed in 0.0.10/0.0.11). Chat X (2026-12-10, 0.0.11): an xlsx saved by Excel opens; with the
+  network off Claude itself cannot answer, so offline reading is not
+  shown there. To do: the rest of `docs/windows_check.md` (send view, the
+  xlsx in Excel, examples 1 and 3, Shift_JIS input), the two-process test on a
   real machine (the test suite, two-process tests included, passes on the
   `windows-latest` CI runner since 0.0.11).

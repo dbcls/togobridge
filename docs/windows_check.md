@@ -1,4 +1,4 @@
-# TogoBridge 0.0.11: Windows 11 での動作確認の手順
+# TogoBridge 0.0.12: Windows 11 での動作確認の手順
 
 TogoBridge は、これまで macOS でしか確かめていません。この手順で、Windows 11 の Claude Desktop で次の6点を確かめます。
 
@@ -24,7 +24,7 @@ TogoBridge は、これまで macOS でしか確かめていません。この�
 
 ### 0.2 ファイルを取ってくる
 
-1. https://github.com/dbcls/togobridge/releases/tag/v0.0.11 を開く。
+1. https://github.com/dbcls/togobridge/releases/tag/v0.0.12 を開く。
 2. 「Assets」から次の2つを保存する。
    - `togobridge.mcpb`
    - `Source code (zip)`
@@ -60,6 +60,7 @@ TogoBridge は、これまで macOS でしか確かめていません。この�
 | 1-4 | 「インストール」を押す。確認が出たら、もう一度「インストール」を押す | 「設定 TogoBridge」の画面が開くか |
 | 1-5 | 設定はそのままで「保存」を押す | 📷 設定の画面。作業用フォルダの欄に何と書かれているかを控える |
 | 1-6 | 拡張機能の一覧で TogoBridge を開く | 状態が有効か、エラーが出ていないか。道具が12個あるか |
+| 1-7 | 新しいチャットで `TogoBridge のバージョンを教えてください。` と送る | 「0.0.12」と答えるか。違う番号なら古い版が動いているので、1-1 からやり直す（Claude Desktop の画面には版が出ません） |
 
 ---
 
@@ -145,9 +146,10 @@ node scripts\multiproc\run.mjs 30
 - 作業用フォルダ（1-5 で控えた場所。既定ではホームフォルダの中の `TogoBridge`）の中の、次の2つ。
   - `sendlog\sendlog.jsonl`（送信記録）。中身は例題の値だけです。モデルに表の値が渡っていないかを、こちらで点検します。
   - 書き出した Excel ファイル（`exports` フォルダの中）。
-- うまくいかなかった場合は、Claude Desktop のログも送ってください。
-  - 場所は `%APPDATA%\Claude\logs\` です。エクスプローラーのアドレス欄にそのまま入力すると開けます。
-  - 名前に `TogoBridge` または `mcp` を含むファイルを送ってください。
+- うまくいかなかった場合は、TogoBridge のログも送ってください。
+  - Claude Desktop の設定 →「開発者」で TogoBridge を選び、「ログを表示」を押すと開きます。
+  - または `%APPDATA%\Claude\logs\` の中の、名前に `TogoBridge` を含むファイル（見当たらなければ `mcp.log`）。エクスプローラーのアドレス欄にそのまま入力すると開けます。
+  - ログの最初の方の `version=` の行に、動いていた版が出ます。
 - 確認した日時（送信記録の点検に使います）。
 
 作業用フォルダと送信記録は、点検が終わるまで消さないでください。

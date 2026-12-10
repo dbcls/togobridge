@@ -10,6 +10,7 @@ import { quoteIdent } from '../table/ingest.js';
 import { readManifest } from '../table/manifest.js';
 import { listPlans, type Plan } from '../plan/plan.js';
 import { reconcilePlan } from '../plan/run.js';
+import { VERSION } from '../version.js';
 import { getStoreDir } from '../workspace.js';
 import { STATE_LABEL_JA } from './messages.js';
 import { respond } from './result.js';
@@ -66,7 +67,7 @@ export function registerListWork(server: McpServer): void {
     'list_work',
     {
       title: '作業の一覧',
-      description: '作業中の表の名前、行数、列の役割が確定済みか、送信計画とその状態を返します。会話を再開するときに最初に呼びます。',
+      description: 'TogoBridge のバージョン、作業中の表の名前、行数、列の役割が確定済みか、送信計画とその状態を返します。会話を再開するときに最初に呼びます。TogoBridge のバージョンを聞かれたときにも呼びます。',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -74,7 +75,7 @@ export function registerListWork(server: McpServer): void {
       const all = await listPlans();
       // A run whose process is gone shows as partial (and can be resent).
       const plans = formatPlans(await Promise.all(all.map(async (p) => (p.state === 'running' ? ((await reconcilePlan(p.id)) ?? p) : p))));
-      return respond('list_work', [formatTables(await listTables()), plans].filter((s) => s.length > 0).join('\n\n'));
+      return respond('list_work', [`TogoBridge ${VERSION}`, formatTables(await listTables()), plans].filter((s) => s.length > 0).join('\n\n'));
     },
   );
 }

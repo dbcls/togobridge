@@ -1,6 +1,6 @@
 {
   "name": "togobridge",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "Local MCP server (MCPB) that joins a researcher's own Excel/CSV table with RDF Portal data on their machine; only short summaries reach the model.",
   "type": "module",
   "main": "dist/index.js",
