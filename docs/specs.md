@@ -530,10 +530,14 @@ renders inline in Claude Desktop; tools with `visibility: ["app"]` are
 hidden from the model; data the view fetches through them did not reach
 the model, and Claude Desktop refuses chat calls to a local connector's
 widget tools. No display-permission prompt appeared, and no `ui.domain`
-or CSP entry was needed. Windows 11 (0.0.11, 2026-12-09): the column
-view renders and confirms in Claude Desktop, and a plan confirmed in the
-send view ran (`examples/deg_list`); the send view's details remain to
-record (`docs/windows_check.md`). Offline XLSX remains to check.
+or CSP entry was needed. Windows 11 (0.0.11–0.0.13, 2026-12-09/10): the
+column view renders and confirms in Claude Desktop, and the send view
+confirms and follows background runs (`examples/deg_list`, and
+`examples/gene_list` as a Shift_JIS CSV saved by Excel: two plans, the
+TogoVar one 42 s). Reading a table offline cannot be shown in Claude
+Desktop (Claude itself needs the network); `tests/offline.test.ts` opens
+an XLSX and a Shift_JIS CSV with every connection blocked, and the
+bundle smoke test opens an XLSX on all three CI systems.
 
 - `plan_fetch` carries `_meta.ui.resourceUri` pointing at a **versioned**
   view URI, `ui://togobridge/confirm-<package version>.html`. Claude
@@ -611,8 +615,10 @@ Two processes may serve one workspace at the same time. Consequences:
   Since 0.0.11 the test suite, two-process tests included, runs on the
   `windows-latest` CI runner; it found that Windows cannot delete files
   DuckDB-WASM left open, nor replace a file a reader has open
-  (`releaseFiles`, `replaceFile`; CHANGELOG 0.0.11). A run on a real
-  Windows 11 machine is still to do.
+  (`releaseFiles`, `replaceFile`; CHANGELOG 0.0.11). The two-process
+  script is not repeated on a real Windows 11 machine (decided
+  2026-12-10); there, background runs with the send view polling the plan
+  worked (examples 2 and 3).
 - All tools use `withRead` / `withWrite`; the prototype's `duck.ts` and
   its tests were removed on 2026-12-01 (`scripts/multiproc/` now runs the
   `store` design only).
@@ -760,17 +766,17 @@ Implemented (2026-12-01):
 |---|---|
 | Dec wk 1 | repository skeleton and port (§10); MCP Apps spike (§6.2); XLSX reader choice |
 | Dec | recipe format and loader; first recipe (`uniprot_go_terms`) end to end; TogoMCP-side example check and drift entry |
-| Jan | fetch layer, plans, confirmation view, send log; resolution functions; remaining recipes; trial skill (example 1) in `togo_mcp/data/skills/public/`, shipped in one TogoMCP release (every skill edit makes SEP-2640 hosts ask users to re-approve) |
+| Jan | fetch layer, plans, confirmation view, send log; resolution functions; remaining recipes. ~~Trial skill in TogoMCP~~: dropped, TogoMCP is not modified (§5.1, 2026-11-27) |
 | Feb | export; audit; macOS/Windows 11 install checks; context and time measurements (100 to 5,000 rows); user guide |
 | Mar | trial users' feedback; report; delivery 2027-03-19 |
 
 ## 12. Open questions
 
 1. ~~Repository owner~~: resolved, `dbcls/togobridge` (created as `arkinjo/togobridge`, transferred 2026-11-27).
-2. Recipe index hosting (§5.1).
+2. ~~Recipe index hosting~~: resolved, `recipes/bundle.json` built in this repository and shipped in the `.mcpb` (§5.1).
 3. ~~Stable IDs on MIE SPARQL examples~~: resolved, MIE v3 examples have `id`.
 4. ~~HGNC alias source~~: resolved, HGNC REST (§5.4). ~~Compound names~~: resolved, `chembl/molecule_name_resolve`.
 5. Not open, to record: TogoVar frequencies are REST-only (MIE `togovar` gotcha `no_frequencies`), so the frequency step of `togovar_jp_frequency_clinical` cannot reference an MIE SPARQL example as 仕様書2.1.2 words it. Table 2 does not fix the retrieval method, and 仕様書2.1.1 makes databases and recipes subject to confirmation with DBCLS. Actions: (a) confirm at the first monthly meeting under 仕様書2.1.1 and keep it in the minutes (the basis at 検収); (b) state the reason in the report's design decisions (仕様書2.4); (c) cover the REST step in `check_recipes.py` (§5.2). The procurement specification itself is final.
 6. Example 3 input forms (仕様書2.1.1): proposal in §5.4 (variant notations; fixed P/LP summary for gene lists). Confirm with DBCLS and trial users, then fix the frequency threshold and per-gene cap.
-7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11: works (0.0.11, 2026-12-09), send view details to record.
-8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); checked on Linux and macOS; Windows on the CI runner since 0.0.11, a real Windows 11 machine to do.
+7. ~~MCPB `manifest_version`~~: resolved, 0.3 (§7). ~~MCP Apps from an MCPB server~~: resolved on macOS, works (§6.2); Windows 11: works, column and send views (0.0.11–0.0.13, 2026-12-09/10).
+8. ~~Multi-process DuckDB~~: resolved, `src/db/store.ts` (§6.5); checked on Linux and macOS; Windows on the CI runner since 0.0.11; not repeated by hand on a real machine (§6.5).
