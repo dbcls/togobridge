@@ -41,7 +41,7 @@ RDF export.
 
 - A non-terminal user installs and starts (仕様書1.).
 - Model context use is roughly constant from 100 to 5,000 rows (仕様書2.2（６）, measured in 2.3.2).
-- All three examples run end to end on macOS and Windows 11 (仕様書7.).
+- All three examples run end to end on macOS and Windows 11 (仕様書7.). Met on Windows 11 with 0.0.13 (2026-12-10/11, `docs/windows_check.md`).
 
 ## 2. Flow
 
