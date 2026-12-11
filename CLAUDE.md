@@ -318,8 +318,8 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   resolved, 14,878 variants (as on macOS), second plan 42 s, 変異 sheet
   opens. Send log checked: no table values in model text (only a median
   and a quartile that equal cell values; statistics are allowed), largest
-  text 1,035 bytes. Not shown by hand: offline reading (Claude itself needs
-  the network); Japanese folder names and two processes are left to CI
+  text 1,035 bytes. Offline reading cannot be shown there (Claude itself needs
+  the network): `tests/offline.test.ts` and the bundle smoke test cover it; Japanese folder names and two processes are left to CI
   (`windows-latest`); examples 1 and the variant list not repeated. One
   unexplained 「予期しないエラー」 from `open_table` (2026-12-10 03:47 UTC,
   version unknown, succeeded on retry).
