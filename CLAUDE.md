@@ -308,7 +308,7 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals
   only in model text, 変異 sheet 14,878 rows. Cap and defaults to confirm at
   the monthly meeting.
-- [x] Windows 11 in Claude Desktop (山本さん, OneDrive folder `ドキュメント`).
+- [ ] Windows 11 in Claude Desktop (山本さん, OneDrive folder `ドキュメント`).
   2026-12-09, 0.0.11: example 2 (`examples/deg_list`) end to end: install,
   column view (MCP Apps renders and confirms), Reactome and GO sends
   (16/16), `summarize`, xlsx export. 0.0.9 and 0.0.10 had failed there
@@ -320,6 +320,7 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   and a quartile that equal cell values; statistics are allowed), largest
   text 1,035 bytes. Offline reading cannot be shown there (Claude itself needs
   the network): `tests/offline.test.ts` and the bundle smoke test cover it; Japanese folder names and two processes are left to CI
-  (`windows-latest`); examples 1 and the variant list not repeated. One
+  (`windows-latest`); the variant list not repeated. To do: example 1 (chat B in
+  `docs/windows_check.md`), required by the acceptance check (specs §1.3). One
   unexplained 「予期しないエラー」 from `open_table` (2026-12-10 03:47 UTC,
   version unknown, succeeded on retry).
