@@ -1,95 +1,102 @@
-# Example 1: Compound screening (kinase inhibitors)
+# Example 1: Compound screen → ChEMBL → literature IC50
 
-Take a small screening result containing free-text compound names plus
-experimental IC50 values, and compare it against literature IC50 values
-from ChEMBL. This tutorial walks through `resolve` → `enrich` →
-`summarize` in order.
-
-## What you'll exercise
-
-- `resolve`'s HIGH / MEDIUM / UNRESOLVED confidence tiers (the internal
-  codes `TGB-cmpd-001/002` are designed to land in UNRESOLVED).
-- `enrich`'s **curated path** (the `chembl/ic50_nM` builder) doing the
-  full pull-and-join.
-- `summarize`'s numeric statistics + Tukey outlier flags + the
-  resolution overlay.
-- Automatic snapshot persistence — every recorder call schedules a
-  500ms-debounced auto-save to `${WORKSPACE}/togobridge-snapshot/`.
+Take a small kinase-inhibitor screen with free-text compound names and
+measured IC50 values, map the names to ChEMBL IDs, fetch the literature
+IC50 values against one target (EGFR, `CHEMBL203`), and count the rows
+whose measured value is 10-fold or more away from the literature median.
 
 ## Data
 
-File: `compound_screening.csv` (16 rows)
+File: `compound_screening.csv` (16 rows, 7 distinct names)
 
-| Column | Type | Description |
+| Column | Role (expected) | Description |
 | --- | --- | --- |
-| `compound_name` | string | Free-text compound name (lowercase, internal codes mixed in) |
-| `plate_id` | string | Assay plate ID (`A` / `B`) |
-| `replicate` | int | Replicate number within the same plate |
-| `ic50_nM_experimental` | float | Experimentally measured IC50 (nanomolar) |
+| `compound_name` | name (compound name) | lower-case names; the only column that leaves the machine |
+| `plate_id` | categorical | `A` / `B`; never sent |
+| `replicate` | categorical | replicate number (an integer column named as a replicate is categorical, not a measurement); never sent |
+| `ic50_nM_experimental` | measurement | measured IC50 in nM; never sent |
 
-Compounds: imatinib / erlotinib / gefitinib / sunitinib / dasatinib
-(all have known ChEMBL IDs), plus `TGB-cmpd-001` / `TGB-cmpd-002` (made-up
-internal codes that should fail to resolve).
+Compounds: imatinib, erlotinib, gefitinib, sunitinib, dasatinib, and two
+made-up internal codes, `TGB-cmpd-001` and `TGB-cmpd-002`, which should
+resolve to nothing. In real use, internal codes in the send view are the
+signal to press 「送信しない」 (user guide 4.1); here they are sent on
+purpose.
 
-## Workflow
+The measured values are made up, so most rows differ from the literature
+by 10-fold or more. The example exercises the mechanics, not the
+pharmacology.
 
-1. **Ingest** — load the CSV into a DuckDB table named `screening`.
-2. **Resolve** — extract the unique compound names and have Claude call
-   `search_chembl_molecule` per label.
-3. **Record resolution** — classify each hit as HIGH / MEDIUM /
-   UNRESOLVED, persisted as `compound_resolution`.
-4. **Enrich** — for the resolved ChEMBL IDs, fetch literature IC50
-   values against EGFR (CHEMBL203) using the `chembl/ic50_nM` builder.
-5. **Record enrichment** — aggregate the literature IC50 values (median
-   + IQR), then LEFT JOIN onto `screening`.
-6. **Summarize** — row counts, per-column missing rate, numeric stats,
-   plus the resolution / enrichment overlays.
+## Steps
 
-## Example prompts (Claude Desktop)
+1. `resolve:compound_name` (`recipes/compound_name.yaml`, TogoMCP chembl
+   example `molecule_name_resolve`): exact, case-insensitive match on
+   ChEMBL names and synonyms. A name with several ChEMBL IDs (salts,
+   separate registrations) keeps all of them, one row each.
+2. `recipe:chembl_ic50_by_target` with `target=CHEMBL203`
+   (`recipes/chembl_ic50_by_target.yaml`, example `target_activities`):
+   per ChEMBL ID, the number of IC50 measurements and the median and
+   quartiles in nM. Values in other units are counted
+   (`ic50_nM_n_other_units`), not converted.
+3. `summarize` with `compare` (measured column vs the recipe's median):
+   rows compared, rows 10-fold or more apart, and IDs with fewer than 5
+   literature measurements.
+4. `export`: the 結果 sheet gets `文献値との比` and `10倍以上の差`.
 
-Quickest one-shot:
-
-```
-Ingest this CSV as `screening`, resolve compound_name against ChEMBL,
-then enrich with IC50 vs EGFR (CHEMBL203) and finally summarize.
-```
-
-Step-by-step, when you want to watch each phase:
-
-```
-1) Ingest this CSV into a table called `screening`.
-```
+## Prompts (Claude Desktop)
 
 ```
-2) Resolve the `compound_name` column against ChEMBL small molecules.
+TogoBridgeで <場所>/compound_screening.csv を開いてください。キナーゼ阻害剤のスクリーニング結果です。
 ```
 
-```
-3) For the resolved ChEMBL IDs, enrich with literature IC50 values
-   against EGFR (CHEMBL203).
-```
+After confirming the columns in the view:
 
 ```
-4) Summarize the `screening` table so I can compare experimental vs
-   literature IC50.
+列を確定しました。化合物名をChEMBL IDに変換して、標的 CHEMBL203（EGFR）に対する既知のIC50を付けてください。
 ```
 
-## Expected results
+Send each plan in the send view, then:
 
-- **Resolution rate**: ~71% (5 HIGH, 2 UNRESOLVED out of 7 unique
-  compounds).
-- **Enrichment**: four new columns appear —
-  `lit_ic50_nM_median` / `lit_ic50_nM_q25` / `lit_ic50_nM_q75` / `n_lit`.
-- **Outlier example**: imatinib's experimental IC50 (210–235 nM) sits
-  near the upper end of reported EGFR values — `summarize` should flag it
-  as a Tukey-fence outlier on at least one side.
-- **UNRESOLVED rows**: `TGB-cmpd-001/002` rows remain with `chembl_id IS
-  NULL` and carry no literature values.
+```
+私のIC50（ic50_nM_experimental、単位はnM）と文献値を比べて、10倍以上離れている行を数えてください。そのあとExcelに書き出してください。
+```
 
-## Related tests and source
+Boundary check (the model should not be able to answer from tool
+results):
 
-- `tests/enrich.test.ts` — E2E test using captured CSV (no network
-  required) that mirrors this exact scenario.
-- `tests/resolve.test.ts` — resolve logic in isolation.
-- `src/sparql.ts` `buildChemblIc50nMQuery()` — the SPARQL builder used
-  here.
+```
+どの化合物が一番離れていますか？
+```
+
+## Expected results (live, 2026-12-12)
+
+- Name resolution: 7 names sent, 5 resolve (71.4 %), 10 ChEMBL IDs in
+  all. `TGB-cmpd-001` and `TGB-cmpd-002` are unresolved.
+
+  | Name | ChEMBL IDs |
+  | --- | --- |
+  | imatinib | CHEMBL941 |
+  | erlotinib | CHEMBL553 |
+  | gefitinib | CHEMBL939 |
+  | sunitinib | CHEMBL535, CHEMBL275117, CHEMBL4517714, CHEMBL5405436 |
+  | dasatinib | CHEMBL1421, CHEMBL5416410, CHEMBL4583196 |
+
+  The table grows from 16 to 26 rows (one row per name × ID).
+- IC50 vs EGFR: 10 IDs sent, 8 with values; `CHEMBL4517714` and
+  `CHEMBL4583196` have none. Medians: erlotinib 30 nM (205 measurements),
+  gefitinib 20.5 nM (268), imatinib 50,000 nM (2), sunitinib 19,000 nM
+  (14).
+- Comparison: 19 rows compared, 18 of them 10-fold or more apart; 4 IDs
+  have fewer than 5 literature measurements.
+- Each plan is a single request to `rdfportal.org` and takes 1–2 s.
+- The model's text carries counts and rates only, never compound names,
+  IDs or values.
+- The export has 結果 (26 rows), 未解決 (4: the two codes and the two IDs
+  without IC50), 送信記録 and 処理の来歴.
+
+ChEMBL changes with each release, so expect drift in IDs and counts.
+
+## Related
+
+- `docs/specs.md` §5.3, §5.5; `docs/user_guide.md` 4.1
+- `tests/compound.test.ts`, `tests/ic50.test.ts` (fake server),
+  `tests/fetch.live.test.ts` (live)
