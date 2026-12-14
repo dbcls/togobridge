@@ -496,8 +496,11 @@ code execution. Trial users get it first; the extension follows.
     an app-only tool (hard rule 4 cannot be enforced in a skill).
   - Persistence: the workbook is the only state; nothing survives the
     chat.
-- **Not yet checked** in Claude (claude.ai and Claude Desktop) with the
-  TogoMCP connector; to do before trial users get it.
+- **Checked** in Claude with the TogoMCP connector and code execution
+  (2026-12-14, `examples/compound_screening`, internal codes not sent):
+  the same ChEMBL IDs, medians and comparison (18 of 19 rows) as the
+  extension; the 504 IC50 rows reached the code intact. Guide for trial
+  users: `docs/skill_guide.md`.
 
 ## 6. Sending data: plans, confirmation and the send log
 

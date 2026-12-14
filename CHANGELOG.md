@@ -9,6 +9,9 @@
   execution, no extension needed. Built as `togobridge-lite.skill` and
   attached to each release. For sample or published data only: the table
   goes to Anthropic's code-execution environment.
+- `docs/skill_guide.md`: a one-page Japanese guide for trial users of the
+  skill version (draft: settings menu labels and the feedback contact to
+  fill in).
 - The weekly drift job also checks that the TogoMCP tools and MIE examples
   the skill names still exist (`scripts/check-skill.mjs`).
 

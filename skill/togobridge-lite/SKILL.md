@@ -10,7 +10,7 @@ description: >
   Needs the TogoMCP connector and code execution. A small, try-it-out version of the TogoBridge
   Claude Desktop extension; for unpublished or large tables, point the user to the extension.
 metadata:
-  version: "0.1.0"
+  version: "0.1.2"
   togobridge_example: "1 (compound screen)"
 ---
 
@@ -18,11 +18,14 @@ metadata:
 
 This skill runs TogoBridge's example 1 without installing the TogoBridge extension. It uses
 TogoMCP's tools for the public data and code execution for everything that touches the
-user's table. Talk to the user in Japanese, briefly.
+user's table. Talk to the user in Japanese, briefly: every message, every
+question and every choice offered in a question is in Japanese, also when you
+are summarising tool results that came back in English.
 
 ## What this version can and cannot promise
 
-Say this to the user once, at the start, in your own short Japanese words:
+Say this to the user once, in your **first reply, before asking about the columns** (not
+in the final summary), in your own short Japanese words:
 
 - The uploaded file is processed in Claude's code-execution environment (Anthropic's cloud),
   not on the user's computer. **Use it with sample or published data only, never with
@@ -115,10 +118,12 @@ not convert them. Print counts only: IDs sent, IDs with nM values, total measure
 
 ### 6. Compare (code)
 
-For each table row with both a measured value (converted to nM if the user gave another
-unit) and a literature median: ratio = measured / median. Count the rows compared, rows
-10-fold or more apart (ratio ≥ 10 or ≤ 0.1), and IDs with fewer than 5 literature
-measurements (their median is weak). Print those counts only.
+Compare on the expanded table of step 3 (one row per table row and ChEMBL ID), as the
+extension does: for each such row with both a measured value (converted to nM if the user
+gave another unit) and a literature median, ratio = measured / median. Count the rows
+compared, rows 10-fold or more apart (ratio ≥ 10 or ≤ 0.1), and IDs with fewer than 5
+literature measurements (their median is weak). Print those counts only, and say in the
+summary that a row is a pair of a table row and a ChEMBL ID.
 
 Tell the user the counts in a few Japanese sentences. If asked which compounds differ most,
 say that the names and values are in the workbook (step 7), not in the chat.
