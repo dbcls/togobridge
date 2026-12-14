@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-14
+
 ### Added
 - Skill version of example 1, TogoBridge Lite (`skill/togobridge-lite`,
   specs §5.6): compound names → ChEMBL IDs → IC50 against a target →
