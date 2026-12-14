@@ -332,6 +332,10 @@ npm run pack:skill               # → togobridge-lite.skill (skill version, spe
   only, `.skill` from this repository's releases (TogoMCP not modified),
   trial users get it first. `skill/togobridge-lite/SKILL.md`,
   `npm run pack:skill`, release asset, `scripts/check-skill.mjs` in the
-  weekly drift job, `tests/skill.test.ts`. Still to do: a run in Claude
-  with the TogoMCP connector and code execution (`examples/compound_screening`),
-  a short Japanese guide for trial users.
+  weekly drift job, `tests/skill.test.ts`. Run in Claude with the TogoMCP
+  connector (2026-12-14, skill 0.1.0 and 0.1.1): same IDs, medians and
+  18 of 19 rows as the extension; 504 IC50 rows copied into code intact;
+  no measured values in the chat. Fixed in 0.1.1/0.1.2: rows counted per
+  table row × ChEMBL ID, Japanese throughout, the cloud notice first.
+  Guide `docs/skill_guide.md` (draft): settings menu labels and the
+  feedback contact still to fill in.
