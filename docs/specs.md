@@ -456,6 +456,49 @@ step)` takes `recipe:<id>` (or the bare id), `convert:<target kind>`,
   `chembl_type`, one row per match, nothing picked. `chembl_id` can be
   the source of `convert:pubchem_cid` or a later ChEMBL recipe.
 
+### 5.6 Skill version (TogoBridge Lite, decided 2026-12-14)
+
+A no-extension way to try example 1: `skill/togobridge-lite/SKILL.md`, a
+Claude skill that drives TogoMCP's public tools (`get_MIE_file`,
+`run_sparql`, `search_chembl_target`) and does all table work in Claude's
+code execution. Trial users get it first; the extension follows.
+
+- **Scope**: example 1 only (compound names → ChEMBL IDs → IC50 against
+  one target → 10-fold comparison → workbook), DBCLS (山本さん,
+  2026-12-14). Examples 2 and 3 need TogoID, HGNC REST and TogoVar REST
+  steps that the skill cannot run the extension's way.
+- **Distribution** (山本さん, 2026-12-14, option 2): `togobridge-lite.skill`
+  (a zip of the skill folder, `npm run pack:skill`) attached to each GitHub
+  Release of this repository next to the `.mcpb`; the user adds it in
+  Claude's skill settings. Serving it from TogoMCP would make TogoMCP
+  depend on TogoBridge, against §5.1, so TogoMCP is still not modified.
+- **Queries**: the same two MIE examples as the extension
+  (`chembl/molecule_name_resolve`, `chembl/target_activities`) with the
+  same edits as the recipes, described in words in the skill; no SPARQL
+  text in the skill (hard rules 5, 6). The skill reads the examples from
+  the live `get_MIE_file`, not from the pinned tag.
+- **Drift**: `scripts/check-skill.mjs` checks, against the public TogoMCP
+  server, that the three tools and both example ids exist; it runs in the
+  weekly drift workflow. `tests/skill.test.ts` keeps the skill, the
+  recipes and the check naming the same examples and tools.
+- **What it does not keep** (said to the user at the start, and to be
+  stated in the report, 仕様書2.4):
+  - Confidentiality: the uploaded table is in Anthropic's code-execution
+    environment, not on the user's computer. For sample or published data
+    only; unpublished measurements → the extension. The skill tells the
+    model to read the table only in code and to print column names and
+    counts, never measurements (the names to be sent are shown, as in
+    the send view).
+  - Scale: about 20 distinct names. Public results reach the code through
+    the model (`run_sparql` text copied verbatim into the sandbox and
+    re-counted), which costs context and can fail on large results.
+  - Confirmation: by asking in the chat before each `run_sparql`, not by
+    an app-only tool (hard rule 4 cannot be enforced in a skill).
+  - Persistence: the workbook is the only state; nothing survives the
+    chat.
+- **Not yet checked** in Claude (claude.ai and Claude Desktop) with the
+  TogoMCP connector; to do before trial users get it.
+
 ## 6. Sending data: plans, confirmation and the send log
 
 ### 6.1 Plan
@@ -768,7 +811,8 @@ Implemented (2026-12-01):
 | Dec | recipe format and loader; first recipe (`uniprot_go_terms`) end to end; TogoMCP-side example check and drift entry |
 | Jan | fetch layer, plans, confirmation view, send log; resolution functions; remaining recipes. ~~Trial skill in TogoMCP~~: dropped, TogoMCP is not modified (§5.1, 2026-11-27) |
 | Feb | export; audit; macOS/Windows 11 install checks; context and time measurements (100 to 5,000 rows); user guide |
-| Mar | trial users' feedback; report; delivery 2027-03-19 |
+| Dec–Jan | skill version for example 1 (§5.6); trial users get it first, from January |
+| Mar | trial users' feedback (moved earlier where possible); report; delivery 2027-03-19 |
 
 ## 12. Open questions
 

@@ -18,7 +18,9 @@
     "clean": "rm -rf dist togobridge.mcpb",
     "smoke": "node scripts/smoke-mcpb.mjs",
     "recipes": "node scripts/build-recipes.mjs",
-    "recipes:check": "node scripts/check-recipes.mjs"
+    "recipes:check": "node scripts/check-recipes.mjs",
+    "pack:skill": "rm -f togobridge-lite.skill && cd skill && zip -r -X ../togobridge-lite.skill togobridge-lite -x '*/.DS_Store'",
+    "skill:check": "node scripts/check-skill.mjs"
   },
   "keywords": [
     "mcp",
