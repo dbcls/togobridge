@@ -44,11 +44,14 @@ jobs:
       - name: Start the unpacked .mcpb
         run: npm run smoke
 
+      # Only builds of main are kept (PR builds filled the artifact quota,
+      # 2026-12-14), and a full quota must not fail the tests.
       - name: Upload .mcpb artifact
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: togobridge-${{ github.sha }}.mcpb
           path: togobridge.mcpb
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7

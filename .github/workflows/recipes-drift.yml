@@ -5,7 +5,9 @@ name: Recipe drift
 # weekly, rebuild every recipe against TogoMCP `main` and run it live. A
 # rebuild failure (example gone, anchor or shape changed) or a live failure
 # opens or updates one issue here; repairing the recipe is TogoBridge's job.
-# The release build stays pinned to recipes/TOGOMCP_REF.
+# The release build stays pinned to recipes/TOGOMCP_REF. The same job checks
+# that the tools and MIE examples named by skill/togobridge-lite still exist
+# on the public TogoMCP server (scripts/check-skill.mjs).
 
 on:
   schedule:
@@ -41,8 +43,13 @@ jobs:
             echo '```'
             if [ $build -eq 0 ]; then node scripts/check-recipes.mjs --bundle /tmp/bundle-main.json 2>&1; live=$?; else live=1; echo "skipped (rebuild failed)"; fi
             echo '```'
+            echo "## Skill (togobridge-lite) against the public TogoMCP server"
+            echo '```'
+            node scripts/check-skill.mjs 2>&1
+            skill=$?
+            echo '```'
           } > report.md
-          echo "status=$(( build || live ))" >> "$GITHUB_OUTPUT"
+          echo "status=$(( build || live || skill ))" >> "$GITHUB_OUTPUT"
           cat report.md
       - name: Open or update the drift issue
         if: steps.run.outputs.status != '0'

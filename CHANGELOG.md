@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- Skill version of example 1, TogoBridge Lite (`skill/togobridge-lite`,
+  specs §5.6): compound names → ChEMBL IDs → IC50 against a target →
+  10-fold comparison → workbook, with TogoMCP's tools and Claude's code
+  execution, no extension needed. Built as `togobridge-lite.skill` and
+  attached to each release. For sample or published data only: the table
+  goes to Anthropic's code-execution environment.
+- The weekly drift job also checks that the TogoMCP tools and MIE examples
+  the skill names still exist (`scripts/check-skill.mjs`).
+
+### Changed
+- The release `.mcpb` and README carry the new short description
+  (「公共の生命科学データベース」).
+
 ## [0.0.13] - 2026-12-10
 
 ### Fixed

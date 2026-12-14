@@ -139,6 +139,7 @@ togobridge/
 │   ├── export/export.ts     result + unresolved + send log + provenance
 │   ├── ui/                  MCP Apps HTML (columns.html, confirm.html)
 │   └── tools/               one file per tool, registerXxx(server)
+├── skill/togobridge-lite/   skill version of example 1 (TogoMCP tools + code execution)
 ├── examples/                compound_screening, deg_list (ported); variant_list, gene_list (new)
 └── tests/
 ```
@@ -151,6 +152,7 @@ npm test                         # vitest; network tests are opt-in
 TOGOBRIDGE_LIVE=1 npm test       # also hit real endpoints
 npm run build
 npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.mcpb
+npm run pack:skill               # → togobridge-lite.skill (skill version, specs §5.6)
 ```
 
 ## Coding standards
@@ -326,3 +328,10 @@ npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.m
   examples now run on Windows 11 (specs §1.3). One
   unexplained 「予期しないエラー」 from `open_table` (2026-12-10 03:47 UTC,
   version unknown, succeeded on retry).
+- [ ] Skill version (specs §5.6, decided with 山本さん 2026-12-14): example 1
+  only, `.skill` from this repository's releases (TogoMCP not modified),
+  trial users get it first. `skill/togobridge-lite/SKILL.md`,
+  `npm run pack:skill`, release asset, `scripts/check-skill.mjs` in the
+  weekly drift job, `tests/skill.test.ts`. Still to do: a run in Claude
+  with the TogoMCP connector and code execution (`examples/compound_screening`),
+  a short Japanese guide for trial users.

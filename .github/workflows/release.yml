@@ -43,9 +43,14 @@ jobs:
       - name: Start the unpacked .mcpb
         run: npm run smoke
 
+      - name: Build the skill (togobridge-lite.skill)
+        run: npm run pack:skill
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: togobridge.mcpb
+          files: |
+            togobridge.mcpb
+            togobridge-lite.skill
           generate_release_notes: true
           fail_on_unmatched_files: true

@@ -16,3 +16,4 @@ togobridge*.mcpb
 *.log
 npm-debug.log*
 internal_docs/
+togobridge-lite.skill

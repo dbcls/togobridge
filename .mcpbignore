@@ -5,6 +5,8 @@
 /src/
 /tests/
 /scripts/
+/skill/
+/togobridge-lite.skill
 /examples/spike/
 
 # Build artifacts and editor files
