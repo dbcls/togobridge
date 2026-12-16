@@ -1,0 +1,36 @@
+# TogoBridge recipe. Format: docs/recipe_spec.md
+recipe_spec: 1
+id: insdc_entry
+version: 1
+title_ja: 塩基配列のアクセッションから DDBJ のエントリ情報を取得
+summary_ja: >-
+  INSDC（DDBJ/ENA/GenBank）の塩基配列エントリごとに、生物名（organism）と定義行（definition、株や分離株の名前を含む）を
+  DDBJ から取得します。どちらも登録されたままの文字列で、同じ生物でも書き方が揃っていないことがあります。
+  RefSeq の塩基配列（NC_ など）は INSDC のエントリではないため送りません。版（.1 など）のないアクセッションも送りません。
+input:
+  kind: nucleotide_accession
+  # INSDC nucleotide accession with its version (src/table/idkind.ts
+  # insdc_nucleotide). DDBJ entry IRIs and dcterms:identifier carry the
+  # version; the unversioned form matches nothing (MIE entry_by_accession).
+  pattern: '(?:[A-Z][0-9]{5}|[A-Z]{2}[0-9]{6}|[A-Z]{2}[0-9]{8}|[A-Z]{4,6}[0-9]{8,10})\.[0-9]+'
+steps:
+  - type: sparql
+    # TogoMCP ddbj MIE, example entry_by_accession, used as published: its
+    # VALUES ?entry block (the version-probing IRIs of one accession) is
+    # filled with the batch, one IRI per versioned accession.
+    source: {database: ddbj, example: entry_by_accession}
+    bind:
+      variable: entry
+      term: '<http://identifiers.org/insdc/{item}>'
+      key_regex: 'http://identifiers\.org/insdc/(?<item>[A-Z]{1,6}[0-9]{5,10}\.[0-9]+)'
+    # 100 accessions: 0.4 s, 98 rows (POST, 2026-12-16). The plan's 302 for
+    # 100 IRIs did not reproduce; 25 keeps requests small, and a failed
+    # batch is split in halves anyway (src/fetch/batch.ts).
+    batch_size: 25
+output:
+  aggregate: list
+  columns:
+    - {var: organism, name: insdc_organism}
+    - {var: definition, name: insdc_definition}
+# RSV-B genomes from examples/blast_hits; not TogoMCP benchmark subjects.
+test_items: [KU316102.1, OQ848548.1]

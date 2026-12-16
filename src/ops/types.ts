@@ -23,6 +23,14 @@ export interface TogoidStep {
   /** How a TogoID result value is written (e.g. 3236 → HGNC:3236). */
   target_prefix: string;
   batch_size: number;
+  /**
+   * Only items that full-match this pattern go to this step (one route per
+   * accession form, e.g. RefSeq or INSDC protein → UniProt); the others are
+   * answered "no rows" by it without being sent.
+   */
+  pattern?: string;
+  /** Short name of the items this step takes (status text, view). */
+  label_ja?: string;
 }
 
 export interface HgncStep {

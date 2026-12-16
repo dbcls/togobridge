@@ -26,7 +26,7 @@
 import { withRead, type Connection } from '../db/store.js';
 import { CACHE_TABLE, type Row } from '../fetch/cache.js';
 import { MATCH_AMBIGUOUS } from '../fetch/hgnc.js';
-import { mergeSteps } from '../ops/execute.js';
+import { mergeSteps, stepPatterns } from '../ops/execute.js';
 import { operationById } from '../ops/registry.js';
 import type { Operation } from '../ops/types.js';
 import type { Plan } from '../plan/plan.js';
@@ -223,7 +223,7 @@ export function buildResult(con: Connection, table: string, plans: readonly Plan
       if (v.length === 0 || isMissing(v)) status = ITEM_STATUS.empty;
       else if (!fullMatch(op.input.pattern, v)) status = ITEM_STATUS.rejected;
       else {
-        const rows = mergeSteps(perStep, v, op.step_mode);
+        const rows = mergeSteps(perStep, v, op.step_mode, stepPatterns(plan.steps));
         if (rows === undefined) status = ITEM_STATUS.pending;
         else ({ status, recs } = itemRows(op, rows));
       }

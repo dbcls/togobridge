@@ -134,6 +134,58 @@
       "sha256": "63fbc7351b2914e0e84b5a2d856bbfe26a1118260f1e3aa1252b54ece7dec813"
     },
     {
+      "id": "insdc_entry",
+      "version": 1,
+      "title_ja": "塩基配列のアクセッションから DDBJ のエントリ情報を取得",
+      "summary_ja": "INSDC（DDBJ/ENA/GenBank）の塩基配列エントリごとに、生物名（organism）と定義行（definition、株や分離株の名前を含む）を DDBJ から取得します。どちらも登録されたままの文字列で、同じ生物でも書き方が揃っていないことがあります。 RefSeq の塩基配列（NC_ など）は INSDC のエントリではないため送りません。版（.1 など）のないアクセッションも送りません。",
+      "input": {
+        "kind": "nucleotide_accession",
+        "pattern": "(?:[A-Z][0-9]{5}|[A-Z]{2}[0-9]{6}|[A-Z]{2}[0-9]{8}|[A-Z]{4,6}[0-9]{8,10})\\.[0-9]+"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "ddbj",
+          "example": "entry_by_accession",
+          "endpoint": "https://rdfportal.org/ddbj/sparql",
+          "example_sha256": "4d997306e1f98bd0731db5f4a3381c1297f6b625bc6fdab3106531f8e15dc4c1",
+          "example_verified": {
+            "row_count": 1
+          },
+          "query": "PREFIX nuc: <http://ddbj.nig.ac.jp/ontologies/nucleotide/>\nPREFIX dcterms: <http://purl.org/dc/terms/>\nSELECT ?entry ?id ?organism ?definition\nFROM <http://rdfportal.org/dataset/ddbj>\nWHERE {\n  VALUES ?entry { <http://identifiers.org/insdc/KZ772694.1> <http://identifiers.org/insdc/KZ772694.2>\n                  <http://identifiers.org/insdc/KZ772694.3> }\n  ?entry a nuc:Entry ; dcterms:identifier ?id ; nuc:organism ?organism ; nuc:definition ?definition .\n}\n",
+          "query_sha256": "4d997306e1f98bd0731db5f4a3381c1297f6b625bc6fdab3106531f8e15dc4c1",
+          "bind": {
+            "variable": "entry",
+            "term": "<http://identifiers.org/insdc/{item}>",
+            "key_regex": "http://identifiers\\.org/insdc/(?<item>[A-Z]{1,6}[0-9]{5,10}\\.[0-9]+)"
+          },
+          "params": [],
+          "batch_size": 25
+        }
+      ],
+      "output": {
+        "aggregate": "list",
+        "columns": [
+          {
+            "var": "organism",
+            "name": "insdc_organism",
+            "transform": "none"
+          },
+          {
+            "var": "definition",
+            "name": "insdc_definition",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "KU316102.1",
+        "OQ848548.1"
+      ],
+      "sha256": "f36d81b6bb6b25ca16e8d36e8c17d63ce057a0b5449efa76cbff7b26aa2d1ae8"
+    },
+    {
       "id": "rsid",
       "use": "resolve",
       "version": 1,
@@ -353,6 +405,53 @@
         "12-111803962-G-A"
       ],
       "sha256": "aae299c5658a22b5a87a3b60bbf91ea12585c1a698845fed33a7c76122067eb4"
+    },
+    {
+      "id": "uniprot_function",
+      "version": 1,
+      "title_ja": "UniProt ID から機能の説明を取得（レビュー済みのエントリ）",
+      "summary_ja": "UniProt のレビュー済み（Swiss-Prot）エントリについて、機能の説明（Function の注釈の文章）を取得します。 未レビュー（TrEMBL）のエントリは結果なしになります。",
+      "input": {
+        "kind": "uniprot",
+        "pattern": "[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}"
+      },
+      "params": [],
+      "steps": [
+        {
+          "type": "sparql",
+          "database": "uniprot",
+          "example": "function_text",
+          "endpoint": "https://rdfportal.org/sib/sparql",
+          "example_sha256": "cc4d371429ffd9128167e6739767dcd8a98058ebcba65ae46701f5f7223c4fc3",
+          "example_verified": {
+            "row_count": 1
+          },
+          "query": "PREFIX up: <http://purl.uniprot.org/core/>\nPREFIX uniprot: <http://purl.uniprot.org/uniprot/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?function\nFROM <http://sparql.uniprot.org/uniprot>\nWHERE {\n  VALUES ?protein { uniprot:P04637 }\n  ?protein up:annotation ?annot .\n  ?annot a up:Function_Annotation ; rdfs:comment ?function .\n  FILTER EXISTS { ?protein up:reviewed true }   # optional; NEVER as a plain triple here\n}\n",
+          "query_sha256": "eb44b32b2ce3b8f8fd1093777ab7a3fb409620df7bffd2fd6ca953b9733ceda7",
+          "bind": {
+            "variable": "protein",
+            "term": "<http://purl.uniprot.org/uniprot/{item}>",
+            "key_regex": "http://purl\\.uniprot\\.org/uniprot/(?<item>[A-Z0-9]+)"
+          },
+          "params": [],
+          "batch_size": 50
+        }
+      ],
+      "output": {
+        "aggregate": "list",
+        "columns": [
+          {
+            "var": "function",
+            "name": "uniprot_function",
+            "transform": "none"
+          }
+        ]
+      },
+      "test_items": [
+        "P09176",
+        "P01308"
+      ],
+      "sha256": "863f0e4f427270d39b7e4ed709e28022b9101f9b469b19523f7e9c9d946eecee"
     },
     {
       "id": "uniprot_go_terms",

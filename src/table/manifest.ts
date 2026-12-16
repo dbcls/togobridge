@@ -16,6 +16,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 import { getManifestsDir, replaceFile } from '../workspace.js';
 import type { ColumnKind, ColumnRole, Confidence } from './classify.js';
+import type { BlastInfo, TableFormat } from './ingest.js';
 
 export interface ColumnEntry {
   name: string;
@@ -28,13 +29,18 @@ export interface ColumnEntry {
   n_distinct: number;
   /** For the column view only. Never present for measurement columns. */
   samples?: string[];
-  /** Listed in the `excluded_columns` setting: never sent, whatever the role. */
+  /** Listed in the `excluded_columns` setting, or excluded by default: never sent, whatever the role. */
   excluded: boolean;
+  /**
+   * Excluded by default rather than by the setting (a BLAST query column),
+   * with the reason shown in the column view; the user may include it.
+   */
+  excluded_reason?: string;
 }
 
 export interface Manifest {
   table: string;
-  source: { path: string; file_name: string; format: 'csv' | 'tsv' | 'xlsx'; sheet?: string; encoding?: string };
+  source: { path: string; file_name: string; format: TableFormat; sheet?: string; encoding?: string; blast?: BlastInfo };
   n_rows: number;
   created_at: string;
   /** True once the user has confirmed the roles in the column view. */

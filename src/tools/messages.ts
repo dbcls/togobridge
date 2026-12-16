@@ -48,7 +48,7 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind,
   }
   const gene = `遺伝子の病原性変異: ${GENE_CLINICAL_OP}（入力: HGNC ID の列）。遺伝子ごとに ClinVar の病原性変異の件数を表に入れ、変異ごとの日本人集団・gnomAD の頻度は書き出しの「変異」シートへ。頻度差の大きい変異を探すには TogoVar のサイトの Advanced Search が向いています。`;
   if (kind === undefined) {
-    lines.push('ID の変換: convert:<種類>（遺伝子の ID 同士: uniprot, ensembl_gene, hgnc_id, ncbigene。化合物: chembl, pubchem_cid）、遺伝子記号から HGNC ID: resolve:gene_symbol');
+    lines.push('ID の変換: convert:<種類>（遺伝子の ID 同士: uniprot, ensembl_gene, hgnc_id, ncbigene。化合物: chembl, pubchem_cid。UniProt と PDB: uniprot, pdb。タンパク質のアクセッションから uniprot）、遺伝子記号から HGNC ID: resolve:gene_symbol');
     lines.push(gene);
   } else {
     if (kind === 'hgnc_id') lines.push(gene);
@@ -65,12 +65,22 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind,
   return lines.join('\n');
 }
 
+/** True when each step takes only items of its own form (src/ops/types.ts TogoidStep.pattern). */
+function byForm(p: Plan): boolean {
+  return p.steps.length > 1 && p.steps.every((s) => s.pattern !== undefined && s.items_label_ja !== undefined);
+}
+
+function rejectedKinds(p: Plan): string {
+  const k = p.counts.rejected_by_kind;
+  return k && k.length > 0 ? `（${k.map((x) => `${x.label_ja} ${x.n}`).join('、')}）` : '';
+}
+
 function head(p: Plan): string[] {
   const params = Object.entries(p.params).map(([k, v]) => `${k}=${v}`).join('、');
   const hosts = [...new Set(p.steps.map((s) => host(s.endpoint)))].join('、');
   return [
     `- 手順: ${p.op.title_ja}（${p.op.id} 版${p.op.version}${params ? `、${params}` : ''}）`,
-    `- 送信先: ${hosts}${p.steps.length > 1 ? '（2段目は、1段目で結果のなかった項目だけを送ります）' : ''}`,
+    `- 送信先: ${hosts}${p.steps.length > 1 ? (byForm(p) ? `（項目の形式ごとに送り先の経路を分けます: ${p.steps.map((s) => s.items_label_ja ?? '').join('、')}）` : '（2段目は、1段目で結果のなかった項目だけを送ります）') : ''}`,
     `- 元の列: 表 ${p.source.table} の列 ${short(p.source.column)}`,
   ];
 }
@@ -80,7 +90,7 @@ export function planCreatedText(p: Plan, confirm: boolean): string {
   const lines = [
     `送信計画 ${p.id} を作りました（まだ送信していません）。`,
     ...head(p),
-    `- 異なる値 ${c.n_distinct}件: 送る項目 ${c.n_items}件（${c.n_batches}回に分けて送信）、形式が合わず送らない ${c.n_rejected}件`,
+    `- 異なる値 ${c.n_distinct}件: 送る項目 ${c.n_items}件（${c.n_batches}回に分けて送信）、形式が合わず送らない ${c.n_rejected}件${rejectedKinds(p)}`,
   ];
   if (c.n_items === 0) lines.push('送る項目がないため、この計画は実行できません。列の種類が正しいか確認してください。');
   else if (!confirm) lines.push('送信前の確認を省略する設定です。plan_fetch を execute=true で呼ぶか、確認画面の「送信する」で実行できます。');
@@ -91,7 +101,7 @@ export function planCreatedText(p: Plan, confirm: boolean): string {
 export function planStatusText(p: Plan, newColumn?: string): string {
   const c = p.counts;
   const lines = [`送信計画 ${p.id}: ${STATE_LABEL_JA[p.state]}`, ...head(p)];
-  lines.push(`- 送る項目 ${c.n_items}件、形式が合わず送らない ${c.n_rejected}件`);
+  lines.push(`- 送る項目 ${c.n_items}件、形式が合わず送らない ${c.n_rejected}件${rejectedKinds(p)}`);
   const r = p.result;
   if (r) {
     const amb = r.n_ambiguous ?? 0;
@@ -101,7 +111,11 @@ export function planStatusText(p: Plan, newColumn?: string): string {
       `- 取得した行 ${r.n_rows}行、送信 ${r.n_batches_sent}回（失敗・未実施 ${r.n_batches_failed}回）、以前の結果を再利用 ${r.n_cached}件`,
     );
     if (p.steps.length > 1 && r.per_step) {
-      lines.push(`- 段ごとの結果あり: ${r.per_step.map((x, i) => `${i + 1}段目 ${x.n_with_rows}/${x.n_items}件`).join('、')}`);
+      lines.push(
+        byForm(p)
+          ? `- 形式ごとの結果あり: ${r.per_step.map((x, i) => `${p.steps[i]?.items_label_ja ?? `${i + 1}段目`} ${x.n_with_rows}/${x.n_items}件`).join('、')}`
+          : `- 段ごとの結果あり: ${r.per_step.map((x, i) => `${i + 1}段目 ${x.n_with_rows}/${x.n_items}件`).join('、')}`,
+      );
     }
     if (newColumn && p.output_kind && (p.state === 'done' || p.state === 'partial')) {
       lines.push(`- 新しい列 ${short(newColumn)}（${KIND_LABEL_JA[p.output_kind]}）を表 ${p.source.table} に加えました。この列を plan_fetch の column に指定して、続けて取得できます。`);

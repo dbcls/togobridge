@@ -106,6 +106,7 @@ export function registerOpenTable(server: McpServer): void {
         else delete c.kind;
         // The setting always wins; the view may add exclusions, not remove them.
         c.excluded = settingsExcluded.includes(c.name) || u.excluded === true;
+        if (!c.excluded || settingsExcluded.includes(c.name)) delete c.excluded_reason;
         if (c.role === 'measurement') delete c.samples;
       }
       m.confirmed = true;

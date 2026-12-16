@@ -183,7 +183,13 @@ send log records `id`, `version`, `sha256` and `query_sha256` with every send
 Where no example fits even after the transforms, the recipe waits until an
 MIE example exists for its own sake, or is not made. (Reactome pathways of a
 protein as rows waited until TogoMCP v2.36.0 added
-`reactome/protein_pathway_list`; `protein_to_pathways` only counts them.)
+`reactome/protein_pathway_list`; `protein_to_pathways` only counts them.
+For DDBJ entries, `insdc_entry` uses `ddbj/entry_by_accession` for organism
+and definition only: `sequence_metadata` is an aggregate (GROUP BY) and
+cannot be batched, and `xdb_taxonomy` is fixed to the PHG division, so it
+returns 0 rows for viral (VRL) entries such as RSV. Sequence length,
+scientific name and rank, BioProject/BioSample and PubMed wait for an
+example; docs/specs.md §5.7.)
 
 ## 4. The binder (run time)
 
@@ -192,7 +198,11 @@ full-match `input.pattern` (params: their `pattern`); items that do not are
 reported as unresolved and never sent; then the items (normalized, §2.1) of
 the one `VALUES ?variable {…}` block are replaced by `term` with `{item}`
 substituted, and for `bif_or` the phrases of the one `bif:contains` literal.
-Batches of `batch_size`.
+Batches of at most `batch_size`: a batch that fails in a way a smaller
+request may not (a redirect, 413, 414, or a 502 left after retries) is sent
+again in two halves, down to 5 items and at most three times in a row
+(docs/specs.md §8). Choose `batch_size` from a measured request, not from
+this fallback.
 
 ## 5. Checks
 

@@ -108,6 +108,10 @@ wrapper around `registerTool` and covered by tests.
   distribution) → rows → DuckDB. Multi-sheet files ask for a sheet via the
   column view. `exceljs` read the spike workbook inside the bundle on macOS; DuckDB's `excel` extension also worked but downloads the extension over the network, so `exceljs` is the default.
 - Files are opened read-only; the raw table is never modified.
+- BLAST hit tables (Web BLAST "Hit table (text)", `-outfmt 7`, also the
+  comma-separated variant) are recognized by their `# blastn`-style first
+  line, whatever the extension (Web BLAST names them `<RID>-Alignment.txt`).
+  See §5.7.
 
 ### 4.2 Column roles (deterministic)
 
@@ -270,7 +274,8 @@ Only the trial's TogoVar recipe uses this.
 The four recipes of 仕様書2.1.2: `chembl_ic50_by_target`,
 `uniprot_go_terms`, `uniprot_reactome_pathways`,
 `togovar_jp_frequency_clinical` (SPARQL step + REST step). Resolution and
-conversion (§5.4) are functions, not recipes (仕様書2.1.2).
+conversion (§5.4) are functions, not recipes (仕様書2.1.2). Two more for the
+example 4 candidate (§5.7): `insdc_entry` (DDBJ) and `uniprot_function`.
 
 - **`togovar_jp_frequency_clinical`** (implemented 2026-12-02, variant
   list only): input a GRCh38 variant column (`12-111803962-G-A`,
@@ -501,6 +506,61 @@ code execution. Trial users get it first; the extension follows.
   the same ChEMBL IDs, medians and comparison (18 of 19 rows) as the
   extension; the 504 IC50 rows reached the code intact. Guide for trial
   users: `docs/skill_guide.md`.
+
+### 5.7 BLAST hit tables (example 4, candidate; implemented 2026-12-16)
+
+Plan and the endpoint checks behind it:
+`internal_docs/plan-2026-12-16-blast-example.md` (§7 there: what changed
+on review). Example files: `examples/blast_hits/` (two real Web BLAST
+downloads, blastn against `core_nt` and blastp against `nr_cluster_seq`).
+
+- **Reading** (`src/table/blast.ts`): column names from the `# Fields:`
+  line, however many columns the user chose; several query blocks per file
+  (the query is added as a column `query` when the fields lack one); the
+  `# N hits found` lines are a checksum, and `open_table` says when the
+  rows read fall short (a truncated download). A headerless `-outfmt 6`
+  file is not recognized (it has no field names).
+- **Roles from field labels, not values** (`src/table/open.ts`): `subject
+  acc.ver` is the identifier, of kind `nucleotide_accession` or
+  `protein_accession` by program (blastn/tblastn/tblastx: nucleotide;
+  blastp/blastx: protein); `query acc.ver` is an identifier **excluded by
+  default** (`excluded_reason`): on a search with an unpublished sequence
+  it is a local name, and no recipe needs it. The column view shows the
+  reason and lets the user include it; the `excluded_columns` setting
+  still always wins. The alignment numbers are measurements.
+- **Forms** (`src/table/idkind.ts`): one ordered, local table of
+  accession forms (PDB chain, RefSeq protein/nucleotide, INSDC protein in
+  both forms, UniProt, INSDC nucleotide with and without version), first
+  match wins. Nothing is sent to decide a form. Used for the reasons in
+  the export and, as counts only, for the values a plan does not send
+  (`rejected_by_kind`, e.g. "RefSeq 塩基配列 1").
+- **4A, nucleotide hits**: recipe `insdc_entry` (TogoMCP
+  `ddbj/entry_by_accession` as published): organism and definition line,
+  verbatim, for versioned INSDC accessions; 25 per batch. RefSeq
+  nucleotide records (`NC_…`, the self-hit of a RefSeq query) are not
+  INSDC entries and are not sent. Not available from an MIE example as
+  published, so not offered: sequence length (`sequence_metadata` is a
+  GROUP BY), scientific name and rank (`xdb_taxonomy` is fixed to the PHG
+  division), BioProject/BioSample and PubMed (no example). They wait for
+  an example (recipe_spec §3). Country and year are not parsed out of the
+  definition line (wrong, silently, on strains that do not follow the
+  naming convention).
+- **4B, protein hits**: `convert:uniprot` from a `protein_accession`
+  column runs two TogoID routes, each taking only items of its own form
+  (`TogoidStep.pattern`): `refseq_protein` (NP_, YP_, WP_…) and `insdc_cds`
+  (three letters + five digits). INSDC proteins with seven digits have no
+  TogoID route and PDB chains are not routed (dropping the chain gives
+  another chain's protein: `8YO3` → P07065, while the hit `8YO3_C` is the
+  query itself, P09176); both are reported as 形式不一致 with that reason.
+  Then `uniprot_go_terms`, `uniprot_function` (TogoMCP
+  `uniprot/function_text`, reviewed entries only) and `convert:pdb`
+  (TogoID `uniprot` → `pdb`, 1:N rows).
+- **What the model sees**: counts by form and by route ("形式ごとの結果あり:
+  RefSeq タンパク質 30/42件、INSDC タンパク質 1/41件"); never an
+  accession. The export's 未解決 sheet has a 理由 for every value.
+- **What still leaves the machine**: the subject accessions of the forms
+  that have a route, after confirmation. The hit list can reveal what the
+  query was even though the query sequence never leaves (user guide).
 
 ## 6. Sending data: plans, confirmation and the send log
 
@@ -735,6 +795,14 @@ Implemented in `src/fetch/` (2026-12-01):
   `failed` (nothing resolved). Rows are mapped back to items with the
   recipe's `key_regex`; rows that match no item of their batch are
   counted and dropped.
+- Size failures (2026-12-16, `batch.ts`): a batch that fails with a
+  redirect (RDF Portal has answered an oversized request with a 302 to its
+  502 error page; redirects are never followed or retried), 413, 414, or a
+  502 left after the retries is sent again in two halves, down to 5 items
+  and at most three times in a row; the failed batch is in the send log
+  with the halves it became (`split_into`). 500, 503, 504 and timeouts are
+  not split. Nothing is ever reported as "no data" because of a failed
+  request: its items stay 未取得.
 
 ## 9. Join and audit
 

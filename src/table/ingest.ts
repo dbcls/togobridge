@@ -19,12 +19,27 @@ import ExcelJS from 'exceljs';
 
 import { globSafePath, withWrite, type Connection } from '../db/store.js';
 import { getStoreDir, getTmpDir } from '../workspace.js';
+import { BlastError, looksLikeBlast, parseBlast, type BlastProgram } from './blast.js';
 
 export class IngestError extends Error {}
 
+export type TableFormat = 'csv' | 'tsv' | 'xlsx' | 'blast';
+
+/** What the BLAST header said (src/table/blast.ts). Counts and names only. */
+export interface BlastInfo {
+  program: BlastProgram;
+  database?: string;
+  n_queries: number;
+  /** Sum of the `# N hits found` lines (null when absent). */
+  n_expected: number | null;
+  /** The query column was added from the `# Query:` lines. */
+  query_column_added: boolean;
+}
+
 export interface IngestResult {
   table: string;
-  format: 'csv' | 'tsv' | 'xlsx';
+  format: TableFormat;
+  blast?: BlastInfo;
   sheet?: string;
   /** Other non-empty sheets, for the model to offer (names only). */
   other_sheets?: string[];
@@ -127,13 +142,23 @@ export async function ingestFile(path: string, opts: { sheet?: string } = {}): P
   if (size > MAX_FILE_BYTES) throw new IngestError('ファイルが大きすぎます（200 MB まで）。');
 
   const ext = extname(path).toLowerCase();
-  const format: IngestResult['format'] | null =
+  let format: TableFormat | null =
     ext === '.csv' ? 'csv' : ext === '.tsv' || ext === '.tab' ? 'tsv' : ext === '.xlsx' ? 'xlsx' : null;
+  // A BLAST hit table (Web BLAST names it <RID>-Alignment.txt) is read by its header, not its extension.
+  let text: string | undefined;
+  let textEncoding: string | undefined;
+  if (format !== 'xlsx' && ext !== '.xls') {
+    const buf = await readFile(path);
+    const decoded = decodeIfNeeded(buf);
+    text = decoded?.text ?? buf.toString('utf8');
+    textEncoding = decoded?.encoding;
+    if (looksLikeBlast(text)) format = 'blast';
+  }
   if (!format) {
     throw new IngestError(
       ext === '.xls'
         ? '古い Excel 形式（.xls）は読めません。Excel で .xlsx として保存し直してください。'
-        : '読めるのは .csv、.tsv、.xlsx のファイルです。',
+        : '読めるのは .csv、.tsv、.xlsx のファイルと、BLAST のヒット表（Hit table (text)、-outfmt 7）です。',
     );
   }
 
@@ -143,19 +168,31 @@ export async function ingestFile(path: string, opts: { sheet?: string } = {}): P
   let sheet: string | undefined;
   let others: string[] | undefined;
   let encoding: string | undefined;
+  let blast: BlastInfo | undefined;
   try {
     if (format === 'xlsx') {
       const r = await xlsxToCsv(path, opts.sheet, tmp);
       sheet = r.sheet;
       others = r.others;
       readPath = tmp;
-    } else {
-      const decoded = decodeIfNeeded(await readFile(path));
-      if (decoded) {
-        await writeFile(tmp, decoded.text, 'utf8');
-        encoding = decoded.encoding;
-        readPath = tmp;
+    } else if (format === 'blast') {
+      let b;
+      try {
+        b = parseBlast(text!);
+      } catch (e) {
+        if (e instanceof BlastError) throw new IngestError(`BLAST のヒット表として読めませんでした: ${e.message}`);
+        throw e;
       }
+      if (b.rows.length === 0) throw new IngestError('BLAST のヒット表にヒットの行がありません。');
+      const lines = [b.fields, ...b.rows].map((r) => r.map(csvField).join(','));
+      await writeFile(tmp, lines.join('\n') + '\n', 'utf8');
+      readPath = tmp;
+      encoding = textEncoding;
+      blast = { program: b.program, ...(b.database ? { database: b.database } : {}), n_queries: b.n_queries, n_expected: b.n_expected, query_column_added: b.query_column_added };
+    } else if (textEncoding !== undefined) {
+      await writeFile(tmp, text!, 'utf8');
+      encoding = textEncoding;
+      readPath = tmp;
     }
     const delim = format === 'tsv' ? '\t' : ',';
     const fileName = basename(path);
@@ -184,6 +221,7 @@ export async function ingestFile(path: string, opts: { sheet?: string } = {}): P
       if (sheet !== undefined) result.sheet = sheet;
       if (others && others.length > 0) result.other_sheets = others;
       if (encoding !== undefined) result.encoding = encoding;
+      if (blast) result.blast = blast;
       return result;
     });
   } catch (e) {

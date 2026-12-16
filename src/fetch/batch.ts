@@ -9,7 +9,10 @@
  *    as it finishes (the plan executor writes the send log from it);
  * 3. after the network work, completed items are written to the cache in
  *    one store write (hard rule 11);
- * 4. batches that failed or were not started before the deadline leave
+ * 4. a batch that failed in a way a smaller request may not (`splittable`)
+ *    is sent again in two halves, down to MIN_SPLIT_ITEMS items and at
+ *    most MAX_SPLIT_DEPTH times in a row;
+ * 5. batches that failed or were not started before the deadline leave
  *    their items pending, and the step is `partial` (or `failed`).
  *
  * Items must already be distinct and valid for the step (the caller
@@ -44,6 +47,12 @@ export interface BatchRecord {
   index: number;
   items: string[];
   status: 'ok' | 'failed' | 'skipped';
+  /**
+   * The batch failed in a way that a smaller request may not (`splittable`), and
+   * its items were sent again in two halves (the batches `split_into`); its
+   * items are pending only if those are.
+   */
+  split_into?: [number, number];
   endpoint: string;
   query_sha256: string;
   http_status?: number;
@@ -79,6 +88,23 @@ export interface BatchedResult {
   unmatched_rows: number;
 }
 
+/** A failed batch is split in two and sent again down to this many items (plan V3). */
+export const MIN_SPLIT_ITEMS = 5;
+/** …and at most this many times in a row (a batch of 200 down to 25), so a broken endpoint is not flooded. */
+export const MAX_SPLIT_DEPTH = 3;
+
+/**
+ * Failures that may come from the size of a request: a redirect (RDF Portal
+ * has answered with a 302 to its 502 error page), 413, 414, and a 502 left
+ * after the HTTP client's retries. Not 500/503/504 (query errors, load), a
+ * timeout (the time is spent; the batch stays pending for a retry), a parse
+ * error or a refusal.
+ */
+export function splittable(e: FetchError): boolean {
+  if (e.kind === 'redirect') return true;
+  return e.kind === 'http' && (e.status === 413 || e.status === 414 || e.status === 502);
+}
+
 export async function runBatched(input: BatchedInput): Promise<BatchedResult> {
   const { fetcher } = input;
   const now = input.now ?? Date.now;
@@ -94,7 +120,9 @@ export async function runBatched(input: BatchedInput): Promise<BatchedResult> {
   const batches: string[][] = [];
   for (let i = 0; i < toSend.length; i += size) batches.push(toSend.slice(i, i + size));
 
-  const records: BatchRecord[] = new Array(batches.length);
+  const records: BatchRecord[] = [];
+  /** How many splits led to each batch. */
+  const depth: number[] = batches.map(() => 0);
   const fresh: CacheEntry[] = [];
   let unmatched = 0;
   let next = 0;
@@ -132,6 +160,14 @@ export async function runBatched(input: BatchedInput): Promise<BatchedResult> {
             started_at,
             finished_at: new Date().toISOString(),
           };
+          const d = depth[index] ?? 0;
+          if (splittable(e) && items.length >= 2 * MIN_SPLIT_ITEMS && d < MAX_SPLIT_DEPTH) {
+            const half = Math.ceil(items.length / 2);
+            const a = batches.push(items.slice(0, half)) - 1;
+            const b = batches.push(items.slice(half)) - 1;
+            depth[a] = depth[b] = d + 1;
+            rec.split_into = [a, b];
+          }
         }
       }
       records[index] = rec;
@@ -145,7 +181,7 @@ export async function runBatched(input: BatchedInput): Promise<BatchedResult> {
   if (input.useCache !== false) await cacheStore(input.storeRoot, fetcher.cacheKey, endpoint, fresh);
 
   const fetched = fresh.map((e) => e.item);
-  const pending = records.filter((r) => r.status !== 'ok').flatMap((r) => r.items);
+  const pending = records.filter((r) => r.status !== 'ok' && !r.split_into).flatMap((r) => r.items);
   const resolved = cached.size + fetched.length;
   const state: StepState = pending.length === 0 ? 'done' : resolved > 0 ? 'partial' : 'failed';
   return { state, endpoint, cache_key: fetcher.cacheKey, cached: [...cached.keys()], fetched, pending, batches: records, results, unmatched_rows: unmatched };

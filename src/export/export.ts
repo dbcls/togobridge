@@ -5,7 +5,8 @@
  *   結果        the user's table with the joined columns (measurement
  *               columns written as numbers where they parse)
  *   未解決      per plan, each distinct value without a result, with its
- *               status and number of rows
+ *               status, the reason (by form for sequence accessions) and
+ *               number of rows
  *   変異        counts operations only (gene list of example 3): one row per
  *               result row (variant) of each value, with the operation's
  *               detail columns (numbers where they parse)
@@ -28,7 +29,9 @@ import ExcelJS from 'exceljs';
 import { withRead } from '../db/store.js';
 import { foldExprs, FOLD_FLAG, SummarizeError } from '../audit/summarize.js';
 import { buildResult, cachedRows, ITEM_STATUS, RESULT_TABLE, type ResultInfo } from '../join/join.js';
-import { mergeSteps } from '../ops/execute.js';
+import { mergeSteps, stepPatterns } from '../ops/execute.js';
+import type { Operation } from '../ops/types.js';
+import { accessionShape } from '../table/idkind.js';
 import { listPlans, type Plan } from '../plan/plan.js';
 import { readSendLog, type LoggedRecord } from '../plan/sendlog.js';
 import { loadBundle } from '../recipes/loader.js';
@@ -150,12 +153,40 @@ async function collect(table: string, manifest: Manifest | null, plans: Plan[]):
       );
       for (const x of r.toArray()) {
         const o = x.toJSON() as { v: string; s: string; cand: string | null; n: unknown };
-        unresolved.push([jp.op.id, jp.plan.source.column, o.v, o.s, Number(o.n), o.cand ?? null, jp.plan.id]);
+        unresolved.push([jp.op.id, jp.plan.source.column, o.v, o.s, unresolvedReason(jp.op, o.s, o.v), Number(o.n), o.cand ?? null, jp.plan.id]);
       }
     }
     const detail = detailRows(con, info);
     return { info, columns, rows, unresolved, detail, ...(compare ? { compare } : {}) };
   });
+}
+
+/** Accession columns: their unresolved values are explained by form (src/table/idkind.ts). */
+const ACCESSION_INPUT = new Set(['nucleotide_accession', 'protein_accession']);
+
+/**
+ * The 理由 of an unresolved value: fixed text by status and, for sequence
+ * accessions, by the value's form (e.g. a RefSeq nucleotide record is not
+ * an INSDC entry, so DDBJ cannot have it). The export is the user's file;
+ * nothing here reaches the model.
+ */
+export function unresolvedReason(op: Operation, status: string, value: string): string {
+  const shape = ACCESSION_INPUT.has(op.input.kind) ? accessionShape(value) : undefined;
+  const form = shape ? `（形式: ${shape.label_ja}）` : '';
+  switch (status) {
+    case ITEM_STATUS.rejected:
+      return shape?.note_ja ?? `この手順の入力（${KIND_LABEL_JA[op.input.kind]}）の形式に合わないため、送っていません${form}`;
+    case ITEM_STATUS.none:
+      return `送信先に該当する記録がありませんでした${form}`;
+    case ITEM_STATUS.pending:
+      return '送信できなかったか、時間切れで結果を得られていません（再送信できます）';
+    case ITEM_STATUS.ambiguous:
+      return '候補が複数あり、推測していません';
+    case ITEM_STATUS.empty:
+      return '値が空欄です';
+    default:
+      return '';
+  }
 }
 
 function detailRows(con: Parameters<typeof cachedRows>[0], info: ResultInfo): Collected['detail'] {
@@ -179,7 +210,7 @@ function detailRows(con: Parameters<typeof cachedRows>[0], info: ResultInfo): Co
       .toArray()
       .map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['k']));
     for (const k of keys) {
-      for (const r of mergeSteps(perStep, k, jp.op.step_mode) ?? []) {
+      for (const r of mergeSteps(perStep, k, jp.op.step_mode, stepPatterns(jp.plan.steps)) ?? []) {
         if (rows.length >= DETAIL_MAX_ROWS) {
           rows.push([jp.plan.id, null, null, `Excel の行数の上限のため、ここで打ち切りました（${DETAIL_MAX_ROWS.toLocaleString('en-US')}行）`]);
           return { header, rows };
@@ -206,7 +237,8 @@ function sendLogRows(log: readonly LoggedRecord[], planIds: ReadonlySet<string>)
       case 'batch': {
         const sent = r.sent ? '送信' : '送信なし';
         chunkItems(r.items).forEach((items, i) => {
-          out.push([r.at, '分割送信', r.plan_id, r.endpoint, `${r.op.id} 版${r.op.version}`, `${r.step_index + 1}-${r.batch_index + 1}`, r.status, sent, i === 0 ? r.n_items : null, items, i === 0 ? (r.http_status ?? null) : null, i === 0 ? r.n_rows : null]);
+          const status = r.split_into ? `${r.status}（半分に分けて再送: ${r.split_into.map((x) => `${r.step_index + 1}-${x + 1}`).join('、')}）` : r.status;
+          out.push([r.at, '分割送信', r.plan_id, r.endpoint, `${r.op.id} 版${r.op.version}`, `${r.step_index + 1}-${r.batch_index + 1}`, status, sent, i === 0 ? r.n_items : null, items, i === 0 ? (r.http_status ?? null) : null, i === 0 ? r.n_rows : null]);
         });
         break;
       }
@@ -298,7 +330,7 @@ export async function exportTable(table: string, format: ExportFormat): Promise<
   const wb = new ExcelJS.Workbook();
   wb.creator = `TogoBridge ${VERSION}`;
   addSheet(wb, '結果', c.columns, c.rows);
-  addSheet(wb, '未解決', ['手順', '列', '値', '状態', '行数', '候補（あいまいな場合）', '計画'], c.unresolved);
+  addSheet(wb, '未解決', ['手順', '列', '値', '状態', '理由', '行数', '候補（あいまいな場合）', '計画'], c.unresolved);
   if (c.detail.header.length > 0) addSheet(wb, DETAIL_SHEET, c.detail.header, c.detail.rows);
   addSheet(wb, '送信記録', ['時刻', '種類', '計画', '送信先', '手順', '段-分割', '結果', '送信', '項目数', '項目', 'HTTP', '取得行数'], sent);
   addSheet(wb, '処理の来歴', null, prov);

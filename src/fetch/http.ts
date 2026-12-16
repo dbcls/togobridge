@@ -7,6 +7,7 @@
  * - Concurrency: at most `concurrency` requests in flight per host in this
  *   process (default 2). A host may also have a minimum interval between
  *   request starts (HGNC REST: 10 per second).
+ * - Redirects are not followed and not retried (FetchError 'redirect').
  * - Retries: 429, 5xx and network errors, with exponential backoff and
  *   jitter; `Retry-After` is honoured up to `maxDelayMs`. Other 4xx are
  *   not retried. Timeouts are not retried by default (a SPARQL query that
@@ -17,7 +18,13 @@
  * error carries only a kind and an HTTP status.
  */
 
-export type FetchErrorKind = 'refused' | 'timeout' | 'http' | 'network' | 'parse';
+/**
+ * `redirect`: the endpoint answered with a redirect, which is never followed
+ * (it could leave the allowed hosts). RDF Portal has answered an oversized
+ * request with a 302 to its error page (2026-12-16, plan V3), so the batch
+ * layer treats it like a size failure (src/fetch/batch.ts).
+ */
+export type FetchErrorKind = 'refused' | 'timeout' | 'http' | 'network' | 'redirect' | 'parse';
 
 export class FetchError extends Error {
   constructor(
@@ -145,6 +152,14 @@ function retryAfterMs(h: string | null): number | undefined {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** fetch with `redirect: 'error'` rejects a 3xx with a TypeError whose cause names the redirect (undici). */
+function isRedirectError(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x instanceof Error && i < 3; x = (x as Error & { cause?: unknown }).cause, i++) {
+    if (/redirect/i.test(x.message)) return true;
+  }
+  return false;
+}
+
 export class HttpClient {
   private readonly gates = new Map<string, HostGate>();
   private readonly o: Required<Omit<HttpOptions, 'hostPolicies'>> & { hostPolicies: Readonly<Record<string, HostPolicy>> };
@@ -214,6 +229,8 @@ export class HttpClient {
           if (name === 'TimeoutError' || name === 'AbortError') {
             err = new FetchError('timeout', `timed out after ${timeoutMs} ms`, undefined, attempts);
             if (!this.o.retryOnTimeout) throw err;
+          } else if (isRedirectError(e)) {
+            throw new FetchError('redirect', 'redirect not followed', undefined, attempts);
           } else {
             err = new FetchError('network', (e as Error).message, undefined, attempts);
           }
