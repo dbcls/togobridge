@@ -6,7 +6,9 @@
  * TogoID echoes the source in its own normal form (checked 2026-12-01):
  * `HGNC:3236` and `3236` both come back as `HGNC:3236`; gene symbols match
  * case-insensitively and come back in upper case; Ensembl versions are
- * dropped; PubChem `2244` comes back as `CID2244`. Results are mapped to
+ * dropped, and so are the versions of RefSeq and INSDC protein accessions
+ * (`YP_010100662.1` comes back as `YP_010100662`); PubChem `2244` comes
+ * back as `CID2244`. Results are mapped to
  * items through `sourceKey()`. A target value is accepted only if it
  * full-matches the step's target pattern after removing a leading `/`
  * (ChEMBL → PubChem returns `/2244`); anything else is counted as unmatched.
@@ -31,6 +33,13 @@ export function sourceKey(dataset: string, v: string): string {
       return s.replace(/\.\d+$/, '');
     case 'pubchem_compound':
       return s.replace(/^CID/i, '');
+    // Sequence accessions come back without their version (2026-12-16).
+    case 'refseq_protein':
+    case 'insdc_cds':
+    case 'insdc':
+      return s.replace(/\.\d+$/, '');
+    case 'pdb':
+      return s.toUpperCase();
     default:
       return s;
   }

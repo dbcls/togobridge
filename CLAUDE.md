@@ -118,6 +118,8 @@ togobridge/
 │   ├── table/
 │   │   ├── ingest.ts        CSV/TSV/XLSX → DuckDB            (ported, XLSX reworked)
 │   │   ├── probe.ts         column role inference            (ported, improved)
+│   │   ├── blast.ts         BLAST hit tables (# Fields: header)
+│   │   ├── idkind.ts        accession forms (local, ordered)
 │   │   └── manifest.ts      column manifest YAML             (ported)
 │   ├── recipes/
 │   │   ├── types.ts, build.ts, bind.ts   recipe format, build, binder
@@ -140,7 +142,7 @@ togobridge/
 │   ├── ui/                  MCP Apps HTML (columns.html, confirm.html)
 │   └── tools/               one file per tool, registerXxx(server)
 ├── skill/togobridge-lite/   skill version of example 1 (TogoMCP tools + code execution)
-├── examples/                compound_screening, deg_list (ported); variant_list, gene_list (new)
+├── examples/                compound_screening, deg_list (ported); variant_list, gene_list, blast_hits (new)
 └── tests/
 ```
 
@@ -339,3 +341,13 @@ npm run pack:skill               # → togobridge-lite.skill (skill version, spe
   table row × ChEMBL ID, Japanese throughout, the cloud notice first.
   Guide `docs/skill_guide.md` (draft): settings menu labels and the
   feedback contact still to fill in.
+- [x] BLAST hit tables, example 4 candidate (specs §5.7; plan and review in
+  `internal_docs/plan-2026-12-16-blast-example.md` §7), branch
+  `feat/blast-example`: `src/table/{blast,idkind}.ts`, roles from field
+  labels, query column excluded by default (`excluded_reason`), recipes
+  `insdc_entry` (`ddbj/entry_by_accession`) and `uniprot_function`,
+  `convert:uniprot` from protein accessions by form (`TogoidStep.pattern`),
+  `convert:pdb`, `rejected_by_kind`, 理由 in the 未解決 sheet; failed
+  batches split in halves on redirect/413/414/502. Tests in
+  `tests/blast.test.ts`; live check in `tests/fetch.live.test.ts`. Not yet
+  checked in Claude Desktop; selection of example 4 at 5.1.

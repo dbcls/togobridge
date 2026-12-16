@@ -40,6 +40,7 @@
     ['uniprot', 'UniProt'], ['chembl', 'ChEMBL'], ['ensembl_gene', 'Ensembl 遺伝子'], ['hgnc_id', 'HGNC ID'],
     ['ncbigene', 'NCBI Gene'], ['pubchem_cid', 'PubChem CID'], ['dbsnp', 'dbSNP'], ['grch38_variant', '変異（GRCh38）'],
     ['gene_symbol', '遺伝子記号'], ['compound_name', '化合物名'],
+    ['nucleotide_accession', '塩基配列のアクセッション'], ['protein_accession', 'タンパク質のアクセッション'], ['pdb', 'PDB ID'],
   ];
   const $ = (id) => document.getElementById(id);
   const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
@@ -81,8 +82,13 @@
       const ev = el('td', c.evidence); ev.className = 'evidence'; tr.appendChild(ev);
       tr.appendChild(samples);
       const ex = el('input'); ex.type = 'checkbox'; ex.checked = !!c.excluded;
-      if (c.excluded) { ex.disabled = true; ex.title = '設定で送らない列に指定されています'; }
-      const td3 = el('td'); td3.appendChild(ex); tr.appendChild(td3);
+      const td3 = el('td'); td3.appendChild(ex);
+      if (c.excluded && c.excluded_reason) {
+        // Excluded by default (a BLAST query column): the user may include it.
+        ex.title = c.excluded_reason;
+        const why = el('div', c.excluded_reason); why.className = 'evidence'; td3.appendChild(why);
+      } else if (c.excluded) { ex.disabled = true; ex.title = '設定で送らない列に指定されています'; }
+      tr.appendChild(td3);
       tbody.appendChild(tr);
       rows.push({ name: c.name, role, kind, ex });
       sync();

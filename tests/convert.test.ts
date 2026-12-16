@@ -289,7 +289,8 @@ describe('gene symbol → HGNC ID → UniProt → GO terms', () => {
     const un = rowsOf(wb.getWorksheet('未解決')!);
     const cap = un.find((x) => x[2] === 'CAP')!;
     expect(cap[3]).toBe('あいまい');
-    expect(cap[5]).toBe('CAP1 (HGNC:20040); SORBS1 (HGNC:14565)');
+    expect(cap[4]).toBe('候補が複数あり、推測していません');
+    expect(cap[6]).toBe('CAP1 (HGNC:20040); SORBS1 (HGNC:14565)');
 
     const sent = rowsOf(wb.getWorksheet('送信記録')!).filter((x) => x[1] === '分割送信');
     expect(sent.some((x) => String(x[3]).includes('/hgnc') && String(x[9]).includes('ERBB'))).toBe(true);

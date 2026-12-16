@@ -17,8 +17,9 @@ import { join } from 'node:path';
 
 import { planSteps, type PlanStep } from '../ops/execute.js';
 import type { Operation, OpKind } from '../ops/types.js';
-import { partitionItems } from '../recipes/bind.js';
+import { fullMatch, partitionItems } from '../recipes/bind.js';
 import type { ColumnKind } from '../table/classify.js';
+import { countKinds } from '../table/idkind.js';
 import { getPlansDir, replaceFile } from '../workspace.js';
 import { appendSendLog } from './sendlog.js';
 
@@ -35,6 +36,11 @@ export interface PlanCounts {
   n_rejected: number;
   /** Values that may be sent (n_distinct - n_rejected). */
   n_items: number;
+  /**
+   * Sequence accession columns only: the values not sent, counted by their
+   * form (src/table/idkind.ts), e.g. RefSeq 塩基配列 1. Counts, never values.
+   */
+  rejected_by_kind?: Array<{ label_ja: string; n: number }>;
   /**
    * Batches to send: of the first step when later steps are fallbacks (they
    * send only what earlier ones missed); of every step when each step gets
@@ -91,6 +97,9 @@ export interface Plan {
 
 export class PlanError extends Error {}
 
+/** Column kinds whose rejected values are counted by form (PlanCounts.rejected_by_kind). */
+const ACCESSION_KINDS: ReadonlySet<ColumnKind> = new Set(['nucleotide_accession', 'protein_accession']);
+
 function newPlanId(now = new Date()): string {
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
   const d = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`;
@@ -145,6 +154,17 @@ export interface BuildPlanInput {
   params: Record<string, string>;
 }
 
+/**
+ * Batches to send: every step's when each step gets every item; with steps
+ * that take only items of their own form (patterns), each step's share;
+ * otherwise the first step's (later fallback steps send only what it missed).
+ */
+function countBatches(op: Operation, steps: readonly PlanStep[], items: readonly string[]): number {
+  const per = (s: PlanStep) => Math.ceil(items.filter((it) => s.pattern === undefined || fullMatch(s.pattern, it)).length / s.batch_size);
+  if (op.step_mode === 'all' || steps.some((s) => s.pattern !== undefined)) return steps.reduce((n, s) => n + per(s), 0);
+  return steps[0] ? per(steps[0]) : 0;
+}
+
 /** Build and store a plan. Nothing is sent. */
 export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
   const { op } = input;
@@ -176,7 +196,13 @@ export async function buildPlan(input: BuildPlanInput): Promise<Plan> {
     steps,
     ...(op.output.mode === 'expand' ? { output_kind: op.output.kind } : {}),
     source: { table: input.table, column: input.column },
-    counts: { n_distinct: input.values.length, n_rejected: rejected.length, n_items: ok.length, n_batches: op.step_mode === 'all' ? steps.reduce((n, s) => n + Math.ceil(ok.length / s.batch_size), 0) : Math.ceil(ok.length / first.batch_size) },
+    counts: {
+      n_distinct: input.values.length,
+      n_rejected: rejected.length,
+      n_items: ok.length,
+      n_batches: countBatches(op, steps, ok),
+      ...(ACCESSION_KINDS.has(op.input.kind) && rejected.length > 0 ? { rejected_by_kind: countKinds(rejected).map(({ label_ja, n }) => ({ label_ja, n })) } : {}),
+    },
     items_sha256: itemsSha256(ok),
     items: ok,
     rejected,

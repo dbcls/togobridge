@@ -160,6 +160,7 @@ async function finishRun(
             n_rows: b.n_rows,
             ...(b.http_status !== undefined ? { http_status: b.http_status } : {}),
             ...(b.error_kind !== undefined ? { error_kind: b.error_kind } : {}),
+            ...(b.split_into ? { split_into: b.split_into } : {}),
           });
           plan.progress = { batches_done: (plan.progress?.batches_done ?? 0) + 1 };
           if (Date.now() - lastWrite >= PROGRESS_WRITE_MS) {
@@ -200,7 +201,8 @@ async function finishRun(
       n_ambiguous: ambiguous,
       n_rows: nRows,
       n_batches_sent: batches.filter((b) => b.status === 'ok').length,
-      n_batches_failed: batches.filter((b) => b.status !== 'ok').length,
+      // A batch that was split and sent again in halves is not a failure left over.
+      n_batches_failed: batches.filter((b) => b.status !== 'ok' && !b.split_into).length,
       // A one-item request with no answer is that item's "not found" (an HGNC
       // lookup); only a multi-item batch with nothing at all is suspicious.
       n_batches_empty: batches.filter((b) => b.status === 'ok' && b.n_rows === 0 && b.items.length > 1).length,

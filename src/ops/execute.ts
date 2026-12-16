@@ -16,6 +16,7 @@ import { cacheKey, type Row } from '../fetch/cache.js';
 import { hgncFetcher } from '../fetch/hgnc.js';
 import type { HttpClient } from '../fetch/http.js';
 import { paramQuery, sparqlFetcher } from '../fetch/sparql.js';
+import { fullMatch } from '../recipes/bind.js';
 import { togoidFetcher } from '../fetch/togoid.js';
 import { togovarFetcher, togovarGeneFetcher } from '../fetch/togovar.js';
 import { STEP_FIELD } from '../join/aggregate.js';
@@ -33,8 +34,22 @@ export interface PlanStep {
   query_template?: string;
   /** TogoID route (togoid steps). */
   route?: [string, string];
+  /** Only items matching this pattern are sent to this step (src/ops/types.ts TogoidStep). */
+  pattern?: string;
+  /** What the step's items are, when it takes only some (e.g. RefSeq タンパク質). */
+  items_label_ja?: string;
   /** Short Japanese description for the view. */
   label_ja: string;
+}
+
+/** Per step: the pattern an item must match to be sent to it (undefined: every item). */
+export function stepPatterns(steps: ReadonlyArray<{ pattern?: string }>): Array<string | undefined> {
+  return steps.map((s) => s.pattern);
+}
+
+function takes(patterns: ReadonlyArray<string | undefined> | undefined, i: number, item: string): boolean {
+  const p = patterns?.[i];
+  return p === undefined || fullMatch(p, item);
 }
 
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -63,7 +78,9 @@ export function planSteps(op: Operation, params: Readonly<Record<string, string>
           batch_size: s.batch_size,
           query_sha256: q,
           route: s.route,
-          label_ja: `TogoID で変換（${s.route[0]} → ${s.route[1]}）`,
+          ...(s.pattern !== undefined ? { pattern: s.pattern } : {}),
+          ...(s.label_ja !== undefined ? { items_label_ja: s.label_ja } : {}),
+          label_ja: `TogoID で変換（${s.route[0]} → ${s.route[1]}${s.label_ja ? `、${s.label_ja}の形の項目だけ` : ''}）`,
         };
       }
       case 'hgnc_symbol': {
@@ -120,18 +137,29 @@ export function makeFetcher(op: Operation, i: number, ps: PlanStep, client: Http
   }
 }
 
-/** Rows of an item from per-step results; undefined while it is pending. */
-export function mergeSteps(perStep: ReadonlyArray<ReadonlyMap<string, Row[]>>, item: string, mode: StepMode = 'fallback'): Row[] | undefined {
+/**
+ * Rows of an item from per-step results; undefined while it is pending. A
+ * step whose pattern the item does not match (`patterns`, from
+ * stepPatterns) never gets it and counts as "no rows".
+ */
+export function mergeSteps(
+  perStep: ReadonlyArray<ReadonlyMap<string, Row[]>>,
+  item: string,
+  mode: StepMode = 'fallback',
+  patterns?: ReadonlyArray<string | undefined>,
+): Row[] | undefined {
   if (mode === 'all') {
     const out: Row[] = [];
     for (const [i, m] of perStep.entries()) {
+      if (!takes(patterns, i, item)) continue;
       const rows = m.get(item);
       if (rows === undefined) return undefined;
       for (const r of rows) out.push(i === 0 ? r : { ...r, [STEP_FIELD]: String(i) });
     }
     return out;
   }
-  for (const m of perStep) {
+  for (const [i, m] of perStep.entries()) {
+    if (!takes(patterns, i, item)) continue;
     const rows = m.get(item);
     if (rows === undefined) return undefined; // not fetched at this step yet
     if (rows.length > 0) return rows;
@@ -162,12 +190,13 @@ export interface OpRunResult {
 export async function runOperation(input: OpRunInput): Promise<OpRunResult> {
   const perStep: Array<Map<string, Row[]>> = [];
   const stepResults: BatchedResult[] = [];
+  const patterns = stepPatterns(input.steps);
   let items = [...input.items];
   for (let i = 0; i < input.steps.length; i++) {
     const ps = input.steps[i]!;
     const res = await runBatched({
       fetcher: makeFetcher(input.op, i, ps, input.client),
-      items,
+      items: items.filter((it) => takes(patterns, i, it)),
       storeRoot: input.storeRoot,
       ...(input.deadline !== undefined ? { deadline: input.deadline } : {}),
       ...(input.now ? { now: input.now } : {}),
@@ -176,12 +205,12 @@ export async function runOperation(input: OpRunInput): Promise<OpRunResult> {
     stepResults.push(res);
     perStep.push(res.results);
     // Fallback: the next step gets the items this step answered with no rows.
-    if (input.op.step_mode !== 'all') items = items.filter((it) => res.results.get(it)?.length === 0);
+    if (input.op.step_mode !== 'all') items = items.filter((it) => !takes(patterns, i, it) || res.results.get(it)?.length === 0);
   }
   const results = new Map<string, Row[]>();
   const pending: string[] = [];
   for (const it of input.items) {
-    const rows = mergeSteps(perStep, it, input.op.step_mode);
+    const rows = mergeSteps(perStep, it, input.op.step_mode, patterns);
     if (rows === undefined) pending.push(it);
     else results.set(it, rows);
   }

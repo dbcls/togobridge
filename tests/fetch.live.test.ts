@@ -173,3 +173,47 @@ describe.skipIf(!live)('ClinVar P/LP variants of a gene (live, TogoVar REST)', (
     expect(Number(rs671['jp_min_gnomad_ratio'])).toBeGreaterThan(10);
   });
 });
+
+describe.skipIf(!live)('BLAST hits (live, DDBJ on RDF Portal and TogoID)', () => {
+  const subjects = (f: string) =>
+    readFileSync(join('examples', 'blast_hits', f), 'utf8')
+      .split('\n')
+      .filter((l) => l.trim() && !l.startsWith('#'))
+      .map((l) => l.split('\t')[1]!);
+
+  it('runs insdc_entry over all 100 blastn hits in batches; the RefSeq self-hit is not sent', { timeout: 180_000 }, async () => {
+    const { findOperation } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const { partitionItems } = await import('../src/recipes/bind.js');
+    const bundle = JSON.parse(readFileSync('recipes/bundle.json', 'utf8')) as Bundle;
+    const op = findOperation('recipe:insdc_entry', 'nucleotide_accession', bundle)!;
+    const { ok, rejected } = partitionItems(subjects('4C1ZDRK0016-Alignment.txt'), op.input.pattern);
+    expect(rejected).toEqual(['NC_001781.1']);
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const res = await runOperation({ op, steps: planSteps(op, {}), items: ok, storeRoot: root, client });
+    expect(res.state).toBe('done');
+    expect(res.steps[0]!.batches.map((b) => b.items.length)).toEqual([25, 25, 25, 24]);
+    const found = ok.filter((it) => (res.results.get(it)?.length ?? 0) > 0);
+    // 98 of 99 on 2026-12-16 (PQ591399.1 was not in DDBJ's RDF).
+    expect(found.length).toBeGreaterThanOrEqual(95);
+    expect(res.results.get('KU316102.1')?.[0]?.['organism']).toMatch(/respiratory syncytial virus/i);
+  });
+
+  it('converts protein accessions to UniProt by form; versions are accepted', { timeout: 120_000 }, async () => {
+    const { convertOp } = await import('../src/ops/registry.js');
+    const { planSteps, runOperation } = await import('../src/ops/execute.js');
+    const op = convertOp('protein_accession', 'uniprot')!;
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-live-'));
+    const client = new HttpClient({ allowedHosts: DEFAULT_ALLOWED_ENDPOINTS });
+    const items = ['NP_049621.1', 'YP_010100662.1', 'WP_229511141.1'];
+    const res = await runOperation({ op, steps: planSteps(op, {}), items, storeRoot: root, client });
+    expect(res.results.get('NP_049621.1')?.map((x) => x['id'])).toEqual(['P09176']);
+    expect(res.results.get('YP_010100662.1')?.map((x) => x['id'])).toEqual(['A0A3T0IM76']);
+    expect(res.results.get('WP_229511141.1')).toEqual([]);
+
+    const pdb = convertOp('uniprot', 'pdb')!;
+    const r2 = await runOperation({ op: pdb, steps: planSteps(pdb, {}), items: ['P09176'], storeRoot: root, client });
+    expect(r2.results.get('P09176')?.map((x) => x['id'])).toContain('8YO3');
+  });
+});

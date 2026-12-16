@@ -343,3 +343,88 @@ describe('runSparqlStep', () => {
     expect(hits).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------- size failures (plan V3)
+
+describe('size failures', () => {
+  /** Answers like sparqlHandler, but redirects (302) or fails (502) requests with more than `max` items. */
+  const sized = (max: number, how: 302 | 502): Handler => async (q, b, res) => {
+    const n = (new URLSearchParams(b).get('query') ?? '').match(/<http:\/\/x\/P\d{5}>/g)?.length ?? 0;
+    if (n > max) {
+      res.statusCode = how;
+      if (how === 302) res.setHeader('Location', 'https://dbcls.rois.ac.jp/error/502.html');
+      res.end();
+      return;
+    }
+    await sparqlHandler(q, b, res);
+  };
+
+  it('does not follow or retry a redirect', async () => {
+    reset((_q, _b, res) => {
+      res.statusCode = 302;
+      res.setHeader('Location', 'https://dbcls.rois.ac.jp/error/502.html');
+      res.end();
+    });
+    await expect(client().json(`${base}/x`)).rejects.toMatchObject({ kind: 'redirect', attempts: 1 });
+    expect(hits).toBe(1);
+  });
+
+  it('splits a redirected batch in halves until it goes through', async () => {
+    reset(sized(12, 302));
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-split-'));
+    const items = Array.from({ length: 40 }, (_, i) => `P${String(i + 1).padStart(5, '0')}`);
+    const res = await runSparqlStep({ recipe: recipe(`${base}/sparql`, 40), stepIndex: 0, items, storeRoot: root, client: client(), concurrency: 1 });
+    expect(res.state).toBe('done');
+    expect(res.pending).toEqual([]);
+    expect(res.fetched.sort()).toEqual([...items].sort());
+    // 40 → 20 + 20 → 10 + 10 + 10 + 10.
+    expect(res.batches.map((b) => [b.items.length, b.status])).toEqual([
+      [40, 'failed'],
+      [20, 'failed'],
+      [20, 'failed'],
+      [10, 'ok'],
+      [10, 'ok'],
+      [10, 'ok'],
+      [10, 'ok'],
+    ]);
+    expect(res.batches[0]).toMatchObject({ error_kind: 'redirect', split_into: [1, 2] });
+  });
+
+  it('does not split on 500 (a query error, not a size)', async () => {
+    reset((_q, _b, res) => {
+      res.statusCode = 500;
+      res.end('boom');
+    });
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-split-'));
+    const items = Array.from({ length: 40 }, (_, i) => `P${String(i + 1).padStart(5, '0')}`);
+    const res = await runSparqlStep({ recipe: recipe(`${base}/sparql`, 40), stepIndex: 0, items, storeRoot: root, client: client({ maxRetries: 0 }), concurrency: 1 });
+    expect(res.batches).toHaveLength(1);
+    expect(res.pending).toHaveLength(40);
+  });
+
+  it('splits at most three times in a row', async () => {
+    reset(sized(0, 302));
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-split-'));
+    const items = Array.from({ length: 80 }, (_, i) => `P${String(i + 1).padStart(5, '0')}`);
+    const res = await runSparqlStep({ recipe: recipe(`${base}/sparql`, 80), stepIndex: 0, items, storeRoot: root, client: client(), concurrency: 1 });
+    // 80 → 40 ×2 → 20 ×4 → 10 ×8, which are not split again.
+    expect(res.batches).toHaveLength(1 + 2 + 4 + 8);
+    expect(res.batches.slice(-8).every((b) => b.items.length === 10 && !b.split_into)).toBe(true);
+    expect(res.state).toBe('failed');
+  });
+
+  it('splits after 502 retries, and leaves a batch below the floor pending', async () => {
+    reset(sized(3, 502));
+    const root = mkdtempSync(join(tmpdir(), 'togobridge-split-'));
+    const items = Array.from({ length: 12 }, (_, i) => `P${String(i + 1).padStart(5, '0')}`);
+    const res = await runSparqlStep({ recipe: recipe(`${base}/sparql`, 12), stepIndex: 0, items, storeRoot: root, client: client({ maxRetries: 1 }), concurrency: 1 });
+    // 12 → 6 + 6; 6 items are below twice the floor (5), so they stay pending.
+    expect(res.batches.map((b) => [b.items.length, b.status, b.split_into ?? null])).toEqual([
+      [12, 'failed', [1, 2]],
+      [6, 'failed', null],
+      [6, 'failed', null],
+    ]);
+    expect(res.state).toBe('failed');
+    expect(res.pending.sort()).toEqual([...items].sort());
+  });
+});

@@ -24,7 +24,10 @@ export type ColumnKind =
   | 'dbsnp'
   | 'grch38_variant'
   | 'gene_symbol'
-  | 'compound_name';
+  | 'compound_name'
+  | 'nucleotide_accession'
+  | 'protein_accession'
+  | 'pdb';
 
 export interface Classification {
   role: ColumnRole;
@@ -38,6 +41,11 @@ export interface Classification {
   samples: string[];
 }
 
+/** INSDC or RefSeq nucleotide accession with its version (src/table/idkind.ts). */
+export const NUCLEOTIDE_ACCESSION = '(?:[A-Z][0-9]{5}|[A-Z]{2}[0-9]{6}|[A-Z]{2}[0-9]{8}|[A-Z]{4,6}[0-9]{8,10}|(?:AC|N[CGTWMR]|X[MR])_[0-9]{6,9}|NZ_[A-Z]{0,4}[0-9]{6,9})\\.[0-9]+';
+/** RefSeq or INSDC protein accession with its version (src/table/idkind.ts). */
+export const PROTEIN_ACCESSION = '(?:[ANXYWZ]P_[0-9]{6,9}|[A-Z]{3}[0-9]{5}(?:[0-9]{2})?)\\.[0-9]+';
+
 const MISSING = new Set(['', 'na', 'n/a', 'nan', 'null', 'none', '-', '--', 'n.d.', 'nd', 'not determined', '#n/a']);
 
 const ID_PATTERNS: Array<{ kind: ColumnKind; regex: RegExp }> = [
@@ -47,6 +55,10 @@ const ID_PATTERNS: Array<{ kind: ColumnKind; regex: RegExp }> = [
   { kind: 'hgnc_id', regex: /^HGNC:\d+$/i },
   { kind: 'dbsnp', regex: /^rs\d+$/i },
   { kind: 'grch38_variant', regex: /^(?:chr)?(?:[1-9]|1\d|2[0-2]|X|Y|MT?)[-:_]\d+[-:_][ACGTN]+[-:_>][ACGTN]+$/i },
+  // Sequence accessions only with their version (.1): unversioned, a
+  // one-letter INSDC accession (P12345) cannot be told from UniProt.
+  { kind: 'nucleotide_accession', regex: new RegExp(`^(?:${NUCLEOTIDE_ACCESSION})$`) },
+  { kind: 'protein_accession', regex: new RegExp(`^(?:${PROTEIN_ACCESSION})$`) },
 ];
 
 /** Integer-only identifiers are accepted only with a column-name hint. */
@@ -253,4 +265,7 @@ export const KIND_LABEL_JA: Record<ColumnKind, string> = {
   grch38_variant: '変異（GRCh38）',
   gene_symbol: '遺伝子記号',
   compound_name: '化合物名',
+  nucleotide_accession: '塩基配列のアクセッション',
+  protein_accession: 'タンパク質のアクセッション',
+  pdb: 'PDB ID',
 };

@@ -30,6 +30,7 @@ import { createHash } from 'node:crypto';
 import { GENE_VARIANT_CAP, HGNC_ITEM_PATTERN, JAPANESE_PANELS, OVERSEAS_PANEL, TOGOVAR_GENE_API } from '../fetch/togovar.js';
 import type { Bundle, BundleRecipe } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
+import { shapeOf } from '../table/idkind.js';
 import type { Operation, OpStep } from './types.js';
 
 export const TOGOID_ENDPOINT = 'https://api.togoid.dbcls.jp/convert';
@@ -55,14 +56,65 @@ export const TOGOID_KINDS: Partial<Record<ColumnKind, TogoidKind>> = {
   ncbigene: { dataset: 'ncbigene', pattern: '[0-9]{1,10}', out: '[0-9]{1,10}', prefix: '', column: 'ncbigene' },
   chembl: { dataset: 'chembl_compound', pattern: 'CHEMBL[0-9]+', out: 'CHEMBL[0-9]+', prefix: '', column: 'chembl_id' },
   pubchem_cid: { dataset: 'pubchem_compound', pattern: '[0-9]{1,12}', out: '[0-9]{1,12}', prefix: '', column: 'pubchem_cid' },
+  // Entry IDs only: a chain (8YO3_C) is not a PDB ID here (src/table/idkind.ts).
+  pdb: { dataset: 'pdb', pattern: '[0-9][A-Za-z0-9]{3}', out: '[0-9][A-Za-z0-9]{3}', prefix: '', column: 'pdb' },
 };
 
 const GENE_KINDS: ColumnKind[] = ['uniprot', 'ensembl_gene', 'hgnc_id', 'ncbigene'];
 const COMPOUND_KINDS: ColumnKind[] = ['chembl', 'pubchem_cid'];
+const STRUCTURE_KINDS: ColumnKind[] = ['uniprot', 'pdb'];
+
+/**
+ * Protein accessions of a BLAST hit table (specs §5.7) → UniProt: one
+ * TogoID route per accession form, each step sending only items of its
+ * form. Other forms (INSDC proteins with seven digits, PDB chains) have no
+ * route and are never sent. Version suffixes are sent as written: TogoID
+ * drops them itself (YP_010100662.1 → A0A3T0IM76, 2026-12-16).
+ */
+const PROTEIN_ROUTES: Array<{ dataset: string; shape: 'refseq_protein' | 'insdc_protein' }> = [
+  { dataset: 'refseq_protein', shape: 'refseq_protein' },
+  { dataset: 'insdc_cds', shape: 'insdc_protein' },
+];
 
 export function conversionTargets(source: ColumnKind): ColumnKind[] {
-  for (const group of [GENE_KINDS, COMPOUND_KINDS]) if (group.includes(source)) return group.filter((k) => k !== source);
-  return [];
+  if (source === 'protein_accession') return ['uniprot'];
+  const out: ColumnKind[] = [];
+  for (const group of [GENE_KINDS, COMPOUND_KINDS, STRUCTURE_KINDS]) {
+    if (group.includes(source)) for (const k of group) if (k !== source && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+function proteinToUniprotOp(overrides: Overrides): Operation {
+  const t = TOGOID_KINDS.uniprot!;
+  const steps: OpStep[] = PROTEIN_ROUTES.map((r) => {
+    const shape = shapeOf(r.shape);
+    return {
+      type: 'togoid',
+      endpoint: overrides['togoid'] ?? TOGOID_ENDPOINT,
+      route: [r.dataset, t.dataset],
+      target_pattern: t.out,
+      target_prefix: t.prefix,
+      batch_size: 500,
+      pattern: shape.pattern,
+      label_ja: shape.label_ja,
+    };
+  });
+  const def = { v: 1, source: 'protein_accession', target: 'uniprot', routes: steps.map((s) => (s.type === 'togoid' ? [s.route, s.pattern] : null)), out: t.out };
+  return {
+    kind: 'convert',
+    id: 'convert:protein_accession:uniprot',
+    short: 'convert_uniprot',
+    version: 1,
+    sha256: sha(def),
+    title_ja: 'タンパク質のアクセッションから UniProt へ（TogoID）',
+    summary_ja:
+      'RefSeq（NP_、YP_、WP_ など）と INSDC（3文字＋5桁）のタンパク質のアクセッションを、形式ごとに TogoID で UniProt に変換します。ほかの形式（3文字＋7桁の INSDC、PDB の鎖など）は送りません。1つの ID が複数に対応する場合は、行を増やしてすべて残します。',
+    input: { kind: 'protein_accession', pattern: steps.map((s) => `(?:${(s as { pattern: string }).pattern})`).join('|') },
+    params: [],
+    steps,
+    output: { mode: 'expand', kind: 'uniprot', columns: [{ var: 'id', name: t.column, transform: 'none' }] },
+  };
 }
 
 /** Gene symbols as written in tables: a letter, then letters, digits, '.', '-', '_' (at most 30). */
@@ -73,6 +125,7 @@ const sha = (o: unknown) => createHash('sha256').update(JSON.stringify(o), 'utf8
 type Overrides = Readonly<Record<string, string>>;
 
 export function convertOp(source: ColumnKind, target: ColumnKind, overrides: Overrides = {}): Operation | undefined {
+  if (source === 'protein_accession') return target === 'uniprot' ? proteinToUniprotOp(overrides) : undefined;
   const s = TOGOID_KINDS[source];
   const t = TOGOID_KINDS[target];
   if (!s || !t || !conversionTargets(source).includes(target)) return undefined;

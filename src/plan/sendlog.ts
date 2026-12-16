@@ -57,6 +57,8 @@ export type SendLogRecord =
       attempts: number;
       n_rows: number;
       error_kind?: string;
+      /** The failed batch was sent again in two halves (these batch indexes). */
+      split_into?: [number, number];
     }
   | { type: 'cache_hit'; plan_id: string; step_index: number; endpoint: string; sent: false; n_items: number; items: string[] }
   | { type: 'model_text'; tool: string; text: string };
