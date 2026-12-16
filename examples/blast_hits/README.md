@@ -52,8 +52,9 @@ Accession forms present (counted from these two files; `tests/blast.test.ts`):
 
 Live results (2026-12-16):
 
-- 4A: 98 of the 99 INSDC hits have an entry in DDBJ (RDF Portal);
-  `PQ591399.1` has none. `organism` is free text and varies for one virus
+- 4A: 99 of the 99 INSDC hits have an entry in DDBJ (RDF Portal) in
+  Claude Desktop (14:46 JST); `PQ591399.1` was missing in an earlier run
+  the same day and answers now. `organism` is free text and varies for one virus
   (`Human respiratory syncytial virus B`, `human respiratory syncytial
   virus`, …): read it, do not group on it.
 - 4B: RefSeq → UniProt 29 of 42 (most `WP_` have no UniProt entry); INSDC
@@ -97,5 +98,17 @@ After confirming the columns in the view:
 For the protein file:
 
 ```
-各ヒットのタンパク質の注釈と、立体構造があるかどうかを付けてください。注釈が得られなかったヒットは件数と理由を教えてください。
+4C217A5G016-Alignment.txt を開いてください。
 ```
+
+After confirming the columns in the view:
+
+```
+各ヒットのタンパク質の注釈（GO 用語と機能の説明）と、立体構造があるかどうかを付けてください。注釈が得られなかったヒットは件数と理由を教えてください。
+```
+
+The prompt names GO terms: asked only for 「注釈」 in Claude Desktop
+(2026-12-16), Claude chose `uniprot_function` (reviewed entries only,
+1 of 29) and then looked the hits up with other tools. `list_recipes` and
+the plan status of `uniprot_function` now point to `uniprot_go_terms`,
+which has terms for all 29.

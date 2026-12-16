@@ -195,7 +195,7 @@ describe.skipIf(!live)('BLAST hits (live, DDBJ on RDF Portal and TogoID)', () =>
     expect(res.state).toBe('done');
     expect(res.steps[0]!.batches.map((b) => b.items.length)).toEqual([25, 25, 25, 24]);
     const found = ok.filter((it) => (res.results.get(it)?.length ?? 0) > 0);
-    // 98 of 99 on 2026-12-16 (PQ591399.1 was not in DDBJ's RDF).
+    // 98 or 99 of 99 on 2026-12-16 (PQ591399.1 missing in one run, present later).
     expect(found.length).toBeGreaterThanOrEqual(95);
     expect(res.results.get('KU316102.1')?.[0]?.['organism']).toMatch(/respiratory syncytial virus/i);
   });

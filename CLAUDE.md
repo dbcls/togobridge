@@ -349,5 +349,18 @@ npm run pack:skill               # → togobridge-lite.skill (skill version, spe
   `convert:uniprot` from protein accessions by form (`TogoidStep.pattern`),
   `convert:pdb`, `rejected_by_kind`, 理由 in the 未解決 sheet; failed
   batches split in halves on redirect/413/414/502. Tests in
-  `tests/blast.test.ts`; live check in `tests/fetch.live.test.ts`. Not yet
-  checked in Claude Desktop; selection of example 4 at 5.1.
+  `tests/blast.test.ts`; live check in `tests/fetch.live.test.ts`. Checked
+  in Claude Desktop (macOS, 2026-12-16, build of this branch reporting
+  0.0.14, README prompts): 4A 99/99 INSDC hits (RefSeq self-hit not sent);
+  4B RefSeq → UniProt 29/42, INSDC 0/41, 17 not sent by form, then
+  `convert:pdb` (1 of 29). Send log: no accession in model text (24 texts,
+  largest 1,897 bytes). For 「注釈」 Claude never ran `uniprot_go_terms`
+  (terms for all 29): once PDB only, once `uniprot_function` (Swiss-Prot,
+  1 of 29); both times it then read the BLAST file or an export with
+  another tool and looked hits up in TogoMCP/NCBI, naming the excluded
+  query and accessions in chat. Hints added (`list_recipes`, plan status,
+  server `instructions`, `open_table`/`export` texts, user guide 2.3/8,
+  README prompt names GO). summarize flagged the all-empty INSDC route
+  batch once as 「問い合わせが合っていない可能性」. Open: names/organisms
+  for the 71 hits without UniProt (no RDF Portal source; NCBI would be a
+  new destination). Selection of example 4 at 5.1.

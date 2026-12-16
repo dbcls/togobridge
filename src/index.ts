@@ -15,6 +15,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAllTools } from './tools/index.js';
+import { SERVER_INSTRUCTIONS_JA } from './tools/messages.js';
 import { VERSION } from './version.js';
 import { expandWorkspacePath } from './workspace.js';
 
@@ -42,10 +43,13 @@ async function main(): Promise<void> {
     console.error(`[TogoBridge] workspace setting: ${(e as Error).message}`);
   }
 
-  const server = new McpServer({
-    name: 'togobridge',
-    version: VERSION,
-  });
+  const server = new McpServer(
+    {
+      name: 'togobridge',
+      version: VERSION,
+    },
+    { instructions: SERVER_INSTRUCTIONS_JA },
+  );
   console.error('[TogoBridge] server constructed');
 
   registerAllTools(server);

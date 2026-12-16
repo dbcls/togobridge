@@ -16,6 +16,7 @@ import { loadBundle } from '../recipes/loader.js';
 import { isMissing } from '../table/classify.js';
 import { readManifest, writeManifest } from '../table/manifest.js';
 import { getStoreDir } from '../workspace.js';
+import { NO_FILE_READING_JA } from './messages.js';
 import { respond } from './result.js';
 
 const TABLE = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
@@ -79,7 +80,7 @@ export function registerSummarize(server: McpServer): void {
         '利用者が書き出しを頼んだときに呼びます。先に summarize で点検してください。' +
         '表と取得結果を、作業用フォルダの exports に書き出します。xlsx には「結果」「未解決」「送信記録」「処理の来歴」のシートが入ります。csv は「結果」だけです。' +
         'summarize で compare を指定していれば、結果に文献値との比と、10倍以上離れた行の印の列を加えます。' +
-        '返すのはファイルの場所とシートの行数だけです。個々の値は、利用者がファイルを開いて確認します。',
+        '返すのはファイルの場所とシートの行数だけです。個々の値は、利用者がファイルを開いて確認します。書き出したファイルを、ほかのツールやコードで読まないでください。',
       inputSchema: { table: TABLE, format: z.enum(['xlsx', 'csv']).optional().describe('既定は xlsx') },
     },
     async ({ table, format }) => {
@@ -88,7 +89,7 @@ export function registerSummarize(server: McpServer): void {
         if (!(await tableExists(table))) return respond(tool, `表 ${table} は見つかりません。list_work で確認してください。`, { isError: true });
         const r = await exportTable(table, format ?? 'xlsx');
         const sheets = r.sheets.map((s) => `${s.name} ${s.rows}行`).join('、');
-        return respond(tool, `書き出しました: ${r.path}\nシート: ${sheets}\n元のファイルは変更していません。ファイルを開いて、個々の値と未解決の項目を確認してください。`);
+        return respond(tool, `書き出しました: ${r.path}\nシート: ${sheets}\n元のファイルは変更していません。利用者がファイルを開いて、個々の値と未解決の項目を確認します。\n${NO_FILE_READING_JA}`);
       } catch (e) {
         if (e instanceof ExportError) return respond(tool, e.message, { isError: true });
         console.error('[TogoBridge] export failed:', e);
