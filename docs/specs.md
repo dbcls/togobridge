@@ -738,6 +738,15 @@ can read the view from a screenshot. The user guide asks users to run
 TogoBridge in chats without computer use or connected folders; plans
 keep item lists on disk only until they are executed or discarded.
 
+The Claude Desktop check of example 4 (2026-12-16) showed both in one
+chat: Claude read the BLAST file and an export with another tool, named
+the query (a column excluded by default) and hit accessions in its
+answer, and passed the accessions to TogoMCP. TogoBridge cannot stop
+this; it lowers the chance. The server's `instructions` (initialize) and
+the `open_table` and `export` results ask the model not to read table
+files with other tools, and to tell the user and ask before passing
+table values to another tool (`src/tools/messages.ts`).
+
 ## 7. Settings (`manifest.json` `user_config`)
 
 | Key | Type | Default | Meaning |

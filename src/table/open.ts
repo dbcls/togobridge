@@ -9,6 +9,7 @@ import { loadSettings } from '../settings.js';
 import { MEASUREMENT_FIELDS, QUERY_ID_FIELDS, sequenceTypes, SUBJECT_ID_FIELDS } from './blast.js';
 import { classifyColumn, isMissing, KIND_LABEL_JA, NUCLEOTIDE_ACCESSION, PROTEIN_ACCESSION, ROLE_LABEL_JA, type Classification, type ColumnKind } from './classify.js';
 import { ingestFile, type BlastInfo, type IngestResult } from './ingest.js';
+import { NO_FILE_READING_JA } from '../tools/messages.js';
 import { writeManifest, type ColumnEntry, type Manifest } from './manifest.js';
 
 /** Why a BLAST query column is not sent unless the user includes it (specs §5.7). */
@@ -110,6 +111,7 @@ export function summarizeOpen(m: Manifest, otherSheets?: string[]): string {
   const head = `${where} を${what}表 ${m.table} として読み込みました（${m.n_rows}行 × ${m.columns.length}列）。列の役割を${b ? '列名から' : '自動で'}判定しました（未確定）:`;
   const tail = [
     '利用者が確認画面で役割を確定するまで、外部には何も送りません。送れるのは、確定した識別子と名称の列だけです。',
+    NO_FILE_READING_JA,
   ];
   if (b?.n_expected !== null && b?.n_expected !== undefined && b.n_expected !== m.n_rows) {
     tail.unshift(`注意: ファイルの見出しではヒットは${b.n_expected}件ですが、読めた行は${m.n_rows}行です（ダウンロードが途中で切れた可能性があります）。`);

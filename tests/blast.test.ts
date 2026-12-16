@@ -17,6 +17,7 @@ import { parseBlast, BlastError, looksLikeBlast } from '../src/table/blast.js';
 import { accessionKind, countKinds } from '../src/table/idkind.js';
 import { classifyColumn, KIND_LABEL_JA } from '../src/table/classify.js';
 import { openTable, summarizeOpen } from '../src/table/open.js';
+import { NO_FILE_READING_JA } from '../src/tools/messages.js';
 import { readManifest, sendableColumns, writeManifest } from '../src/table/manifest.js';
 import { sourceKey } from '../src/fetch/togoid.js';
 import { convertOp, conversionTargets } from '../src/ops/registry.js';
@@ -314,6 +315,7 @@ describe('open_table on BLAST hit tables', () => {
     expect(manifest.n_rows).toBe(53);
     const text = summarizeOpen(manifest);
     expect(text).toContain('ヒットは100件ですが、読めた行は53行');
+    expect(text).toContain(NO_FILE_READING_JA);
     assertNoValues(text);
   });
 
@@ -360,6 +362,7 @@ describe('4A: nucleotide hits → DDBJ entries', () => {
     const c = await connect();
     const r = await call(c, 'export', { table: 't_4c1zdrk0016_alignment' });
     assertNoValues(r.text);
+    expect(r.text).toContain(NO_FILE_READING_JA);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(/書き出しました: (.+\.xlsx)/.exec(r.text)![1]!);
     const un = rowsOf(wb.getWorksheet('未解決')!);
