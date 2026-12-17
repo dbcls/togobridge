@@ -67,6 +67,11 @@ async function newColumnOf(p: Plan): Promise<string | undefined> {
   return d.find((x) => x.plan_id === p.id)?.name;
 }
 
+/** Other plans on the same table still waiting for 送信する (a count only). */
+async function othersWaiting(p: Plan): Promise<number> {
+  return (await listPlans()).filter((x) => x.id !== p.id && x.state === 'planned' && x.source.table === p.source.table).length;
+}
+
 export function registerPlanTools(server: McpServer): void {
   registerView(server, 'confirm', 'TogoBridge: 送信の確認');
 
@@ -155,7 +160,7 @@ export function registerPlanTools(server: McpServer): void {
       try {
         const p = await reconcilePlan(plan_id);
         if (!p) return respond('get_plan_status', '指定の計画が見つかりません。', { isError: true });
-        return respond('get_plan_status', planStatusText(p, await newColumnOf(p)), { structuredContent: { plan_id, view: 'status' } });
+        return respond('get_plan_status', planStatusText(p, await newColumnOf(p), await othersWaiting(p)), { structuredContent: { plan_id, view: 'status' } });
       } catch (e) {
         return planError(e, 'get_plan_status');
       }
@@ -193,7 +198,7 @@ export function registerPlanTools(server: McpServer): void {
     async ({ plan_id }) => {
       try {
         const { plan: p } = await startPlan(plan_id);
-        return respond('run_plan', planStatusText(p, await newColumnOf(p)));
+        return respond('run_plan', planStatusText(p, await newColumnOf(p), await othersWaiting(p)));
       } catch (e) {
         return planError(e, 'run_plan');
       }

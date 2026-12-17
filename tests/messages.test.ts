@@ -47,3 +47,15 @@ describe('file reading', () => {
     expect(Buffer.byteLength(SERVER_INSTRUCTIONS_JA, 'utf8')).toBeLessThan(1500);
   });
 });
+
+describe('plan status', () => {
+  it('says where the values are once a plan has run', () => {
+    expect(planStatusText(plan('uniprot_go_terms', 29))).toContain('export で書き出したファイル');
+    expect(planStatusText({ ...plan('uniprot_go_terms', 29), state: 'planned', result: undefined } as unknown as Plan)).not.toContain('export で書き出したファイル');
+  });
+
+  it('counts other plans waiting on the same table', () => {
+    expect(planStatusText(plan('uniprot_go_terms', 29), undefined, 2)).toContain('確認待ち（未送信）の計画がほかに 2件');
+    expect(planStatusText(plan('uniprot_go_terms', 29))).not.toContain('確認待ち（未送信）の計画がほかに');
+  });
+});

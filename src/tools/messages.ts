@@ -122,7 +122,12 @@ export function planCreatedText(p: Plan, confirm: boolean): string {
   return lines.join('\n');
 }
 
-export function planStatusText(p: Plan, newColumn?: string): string {
+/**
+ * @param othersWaiting plans on the same table still waiting for 送信する:
+ *   several send views can open at once and one is easy to miss (Desktop
+ *   check of example 4, 2026-12-17).
+ */
+export function planStatusText(p: Plan, newColumn?: string, othersWaiting = 0): string {
   const c = p.counts;
   const lines = [`送信計画 ${p.id}: ${STATE_LABEL_JA[p.state]}`, ...head(p)];
   lines.push(`- 送る項目 ${c.n_items}件、形式が合わず送らない ${c.n_rejected}件${rejectedKinds(p)}`);
@@ -149,6 +154,7 @@ export function planStatusText(p: Plan, newColumn?: string): string {
       lines.push(`- 結果なしは主に未レビュー（TrEMBL）のエントリです。${UNREVIEWED_GO_HINT_JA}`);
     }
     if (r.unmatched_rows > 0) lines.push(`- 注意: 項目に対応づけられなかった行が ${r.unmatched_rows}行あり、除きました。`);
+    if (p.state === 'done' || p.state === 'partial') lines.push('- 確認画面に出るのは件数だけです。どの項目に何が付いたかは、export で書き出したファイルで見られます。');
   }
   if (p.state === 'running') {
     lines.push(
@@ -159,5 +165,6 @@ export function planStatusText(p: Plan, newColumn?: string): string {
   if (p.error) lines.push(`- ${p.error}`);
   if (p.state === 'partial' || p.state === 'failed') lines.push('未取得の分は、確認画面の「未取得の分を再送信」で送り直せます（取得済みの分は送りません）。');
   if (p.state === 'planned') lines.push('利用者が確認画面で「送信する」を押すのを待っています。');
+  if (othersWaiting > 0) lines.push(`表 ${p.source.table} には、確認待ち（未送信）の計画がほかに ${othersWaiting}件あります。それぞれの確認画面で「送信する」を押すよう、利用者に伝えてください。`);
   return lines.join('\n');
 }

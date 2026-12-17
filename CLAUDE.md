@@ -363,4 +363,8 @@ npm run pack:skill               # → togobridge-lite.skill (skill version, spe
   README prompt names GO). summarize flagged the all-empty INSDC route
   batch once as 「問い合わせが合っていない可能性」. Open: names/organisms
   for the 71 hits without UniProt (no RDF Portal source; NCBI would be a
-  new destination). Selection of example 4 at 5.1.
+  new destination). 2026-12-17 (after #36): 4A 99/99; 4B with the GO
+  prompt: GO 29/29, no file reading, no outside lookups. Three send views
+  opened at once and one was missed: plan status now counts other plans
+  waiting on the table, and says values are in the export, not the view.
+  Selection of example 4 at 5.1.
