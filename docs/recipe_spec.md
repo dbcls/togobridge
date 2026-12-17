@@ -17,6 +17,7 @@ deviation from 仕様書2.1.2, explained in the report).
 | `recipes/<id>.yaml` | one recipe (source form, §2) | hand |
 | `recipes/TOGOMCP_REF` | the TogoMCP git tag the bundle is built from | hand (deliberate bump) |
 | `recipes/bundle.json` | all recipes, resolved (§3); shipped in the `.mcpb` | **generated**: `node scripts/build-recipes.mjs` |
+| `docs/recipes.md` | one-page list of every step (recipes and the functions of `src/ops/registry.ts`) | **generated**: `npm run docs:recipes` |
 | `src/recipes/bind.ts` | the run-time binder (§4) | hand |
 | `src/recipes/build.ts` | build-time resolution and batch transforms (§3) | hand |
 | `scripts/check-recipes.mjs` | live check (§5) | hand |
@@ -240,4 +241,5 @@ A converter is not part of the trial version.
 1. Find the MIE example; decide `anchor` / `edits`. Pick `test_items` that
    are not TogoMCP benchmark subjects.
 2. Write `recipes/<id>.yaml`; `npm run build && node scripts/build-recipes.mjs`.
-3. `node scripts/check-recipes.mjs`; commit the recipe and `bundle.json`.
+3. `node scripts/check-recipes.mjs`; `npm run docs:recipes`; commit the
+   recipe, `bundle.json` and `docs/recipes.md`.
