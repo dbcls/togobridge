@@ -10,6 +10,7 @@ import { MEASUREMENT_FIELDS, QUERY_ID_FIELDS, sequenceTypes, SUBJECT_ID_FIELDS }
 import { classifyColumn, isMissing, KIND_LABEL_JA, NUCLEOTIDE_ACCESSION, PROTEIN_ACCESSION, ROLE_LABEL_JA, type Classification, type ColumnKind } from './classify.js';
 import { ingestFile, type BlastInfo, type IngestResult } from './ingest.js';
 import { NO_FILE_READING_JA } from '../tools/messages.js';
+import { resolveTablePath } from '../workspace.js';
 import { writeManifest, type ColumnEntry, type Manifest } from './manifest.js';
 
 /** Why a BLAST query column is not sent unless the user includes it (specs §5.7). */
@@ -82,7 +83,8 @@ export function buildManifest(path: string, r: IngestResult, excluded: readonly 
   return { table: r.table, source, n_rows: r.n_rows, created_at: new Date().toISOString(), confirmed: false, columns };
 }
 
-export async function openTable(path: string, sheet?: string): Promise<{ manifest: Manifest; other_sheets?: string[] }> {
+export async function openTable(given: string, sheet?: string): Promise<{ manifest: Manifest; other_sheets?: string[] }> {
+  const path = await resolveTablePath(given);
   const r = await ingestFile(path, sheet === undefined ? {} : { sheet });
   const manifest = buildManifest(path, r, loadSettings().excludedColumns);
   await writeManifest(manifest);

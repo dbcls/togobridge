@@ -87,7 +87,7 @@ describe('open_table', () => {
   it('rejects unsupported files with a Japanese message', async () => {
     writeFileSync(join(data, 'old.xls'), 'x');
     await expect(openTable(join(data, 'old.xls'))).rejects.toThrow(IngestError);
-    await expect(openTable('relative.csv')).rejects.toThrow('絶対パス');
+    await expect(openTable('relative.csv')).rejects.toThrow('inbox に「relative.csv」が見つかりません');
   });
 
   it('list_work shows names, rows and confirmation only', async () => {

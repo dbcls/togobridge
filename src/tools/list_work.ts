@@ -11,7 +11,7 @@ import { readManifest } from '../table/manifest.js';
 import { listPlans, type Plan } from '../plan/plan.js';
 import { reconcilePlan } from '../plan/run.js';
 import { VERSION } from '../version.js';
-import { getStoreDir } from '../workspace.js';
+import { getInboxDir, getStoreDir } from '../workspace.js';
 import { STATE_LABEL_JA } from './messages.js';
 import { respond } from './result.js';
 
@@ -84,8 +84,9 @@ export function formatPlans(plans: readonly Plan[], budget: number = PLANS_BUDGE
 }
 
 /** The whole model-visible text of list_work; bounded by the budgets above. */
-export function formatWork(tables: WorkTable[], plans: readonly Plan[]): string {
-  return [`TogoBridge ${VERSION}`, formatTables(tables), formatPlans(plans)].filter((s) => s.length > 0).join('\n\n');
+export function formatWork(tables: WorkTable[], plans: readonly Plan[], inboxDir?: string): string {
+  const inbox = inboxDir ? `表を置くフォルダ（inbox）: ${inboxDir}。ここに置いたファイルは、ファイル名だけで開けます。` : '';
+  return [`TogoBridge ${VERSION}`, inbox, formatTables(tables), formatPlans(plans)].filter((s) => s.length > 0).join('\n\n');
 }
 
 export function registerListWork(server: McpServer): void {
@@ -101,7 +102,7 @@ export function registerListWork(server: McpServer): void {
       const all = await listPlans();
       // A run whose process is gone shows as partial (and can be resent).
       const plans = await Promise.all(all.map(async (p) => (p.state === 'running' ? ((await reconcilePlan(p.id)) ?? p) : p)));
-      return respond('list_work', formatWork(await listTables(), plans));
+      return respond('list_work', formatWork(await listTables(), plans, await getInboxDir()));
     },
   );
 }
