@@ -276,6 +276,9 @@ The four recipes of 仕様書2.1.2: `chembl_ic50_by_target`,
 `togovar_jp_frequency_clinical` (SPARQL step + REST step). Resolution and
 conversion (§5.4) are functions, not recipes (仕様書2.1.2). Two more for the
 example 4 candidate (§5.7): `insdc_entry` (DDBJ) and `uniprot_function`.
+One-page list of every step (recipes, conversions, resolutions,
+functions): `docs/recipes.md`, generated from the bundle and
+`src/ops/registry.ts` (`npm run docs:recipes`; a test fails when it is stale).
 
 - **`togovar_jp_frequency_clinical`** (implemented 2026-12-02, variant
   list only): input a GRCh38 variant column (`12-111803962-G-A`,

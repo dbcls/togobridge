@@ -155,6 +155,7 @@ TOGOBRIDGE_LIVE=1 npm test       # also hit real endpoints
 npm run build
 npm run pack                     # tsc + mcpb pack + mcpb clean → togobridge.mcpb
 npm run pack:skill               # → togobridge-lite.skill (skill version, specs §5.6)
+npm run docs:recipes             # regenerate docs/recipes.md after changing recipes or ops
 ```
 
 ## Coding standards
