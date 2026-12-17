@@ -17,7 +17,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerAllTools } from './tools/index.js';
 import { SERVER_INSTRUCTIONS_JA } from './tools/messages.js';
 import { VERSION } from './version.js';
-import { expandWorkspacePath } from './workspace.js';
+import { expandWorkspacePath, getInboxDir } from './workspace.js';
 
 // stdout carries JSON-RPC. Dependencies that call console.log (DuckDB-WASM's
 // Node runtime logs file errors that way) would corrupt it: send to stderr.
@@ -58,6 +58,8 @@ async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error('[TogoBridge] transport connected; awaiting messages');
+  // So the user finds the folder right after installing (not fatal).
+  getInboxDir().catch((e: unknown) => console.error(`[TogoBridge] inbox: ${(e as Error).message}`));
 
   // Every write is published as a snapshot generation when it happens
   // (src/db/store.ts), so there is nothing to flush on exit.

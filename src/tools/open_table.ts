@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { loadSettings } from '../settings.js';
 import { KIND_LABEL_JA, type ColumnKind, type ColumnRole } from '../table/classify.js';
 import { IngestError } from '../table/ingest.js';
+import { TablePathError } from '../workspace.js';
 import { readManifest, writeManifest } from '../table/manifest.js';
 import { columnLine, openTable, summarizeOpen } from '../table/open.js';
 import { registerView, viewUri } from '../ui/views.js';
@@ -36,7 +37,7 @@ export function registerOpenTable(server: McpServer): void {
         'セルの値はモデルに返しません。元のファイルは変更しません。' +
         '次は、利用者が確認画面で役割を確定するのを待ってください（確定は画面からしかできません）。',
       inputSchema: {
-        path: z.string().describe('読み込むファイルの絶対パス'),
+        path: z.string().describe('読み込むファイルの絶対パス、または作業用フォルダの inbox に置いたファイルの名前（例 deg_list.csv）'),
         sheet: z.string().optional().describe('Excel のシート名（省略時は最初の値のあるシート）'),
       },
       _meta: { ui: { resourceUri: viewUri('columns') } },
@@ -46,7 +47,7 @@ export function registerOpenTable(server: McpServer): void {
         const { manifest, other_sheets } = await openTable(path, sheet);
         return await respond('open_table', summarizeOpen(manifest, other_sheets), { structuredContent: { table: manifest.table } });
       } catch (e) {
-        if (e instanceof IngestError) return errorText(e.message);
+        if (e instanceof IngestError || e instanceof TablePathError) return errorText(e.message);
         console.error('[TogoBridge] open_table failed:', e);
         return errorText('表の読み込み中に予期しないエラーが起きました。');
       }

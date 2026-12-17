@@ -108,6 +108,13 @@ wrapper around `registerTool` and covered by tests.
   distribution) → rows → DuckDB. Multi-sheet files ask for a sheet via the
   column view. `exceljs` read the spike workbook inside the bundle on macOS; DuckDB's `excel` extension also worked but downloads the extension over the network, so `exceljs` is the default.
 - Files are opened read-only; the raw table is never modified.
+- Where the file is (`src/workspace.ts` `resolveTablePath`, 2026-12-17):
+  an absolute path, or one starting with `~`, is used as given; anything
+  else is a file name (or relative path) in the workspace's `inbox`
+  folder, which the server creates at start and `list_work` names.
+  A name may not leave the inbox (`..`). When it is missing the model is
+  told so, never what else the folder holds. Surrounding quotes (Windows
+  「パスのコピー」) are dropped.
 - BLAST hit tables (Web BLAST "Hit table (text)", `-outfmt 7`, also the
   comma-separated variant) are recognized by their `# blastn`-style first
   line, whatever the extension (Web BLAST names them `<RID>-Alignment.txt`).

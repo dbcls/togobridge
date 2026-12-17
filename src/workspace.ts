@@ -10,14 +10,15 @@
  *   ${WORKSPACE}/sendlog/                — append-only send log (§6.4)
  *   ${WORKSPACE}/recipes/                — cached recipe index and recipes (§5.1)
  *   ${WORKSPACE}/exports/                — Excel/CSV output (§2, step 7)
+ *   ${WORKSPACE}/inbox/                  — the user's tables, opened by file name (§4.1)
  *
  * Configured via TOGOBRIDGE_WORKSPACE env var, which the MCPB manifest fills
  * from the user's `workspace_dir` setting in Claude Desktop's UI.
  */
 
-import { mkdir, rename } from 'node:fs/promises';
+import { mkdir, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 let _workspaceDir: string | null = null;
 
@@ -84,6 +85,38 @@ async function subdir(name: string): Promise<string> {
   const dir = join(await getWorkspaceDir(), name);
   await mkdir(dir, { recursive: true });
   return dir;
+}
+
+/** Where the user puts tables to open them by file name alone (docs/specs.md §4.1). */
+export function getInboxDir(): Promise<string> {
+  return subdir('inbox');
+}
+
+export class TablePathError extends Error {}
+
+/**
+ * The file open_table reads. An absolute path (or one starting with ~) is
+ * used as given; anything else is a file name or relative path inside the
+ * workspace's inbox, and may not leave it. Surrounding quotes (Windows
+ * 「パスのコピー」) are dropped.
+ */
+export async function resolveTablePath(raw: string, home: string = homedir()): Promise<string> {
+  let p = raw.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+  if (p === '') throw new TablePathError('ファイル名を指定してください。');
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) p = join(home, p.slice(1));
+  if (isAbsolute(p)) return resolve(p);
+  const inbox = await getInboxDir();
+  const full = resolve(inbox, p);
+  const rel = relative(inbox, full);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new TablePathError('作業用フォルダの inbox の外にあるファイルは、絶対パスで指定してください。');
+  }
+  try {
+    await stat(full);
+  } catch {
+    throw new TablePathError(`作業用フォルダの inbox に「${p}」が見つかりません。ファイル名を確かめるか、絶対パスで指定してください。`);
+  }
+  return full;
 }
 
 /** DuckDB snapshot generations managed by src/db/store.ts (§6.5). */
