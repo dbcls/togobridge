@@ -191,6 +191,21 @@ describe('plans', () => {
     expect(hit).toMatchObject({ sent: false, n_items: 30 });
   });
 
+  it('tells the model about other plans still waiting on the table', async () => {
+    const c = await connect();
+    const planId = async () => String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
+    const a = await planId();
+    const b = await planId();
+    const before = await call(c, 'get_plan_status', { plan_id: a });
+    const n = Number(/計画がほかに ([0-9]+)件/.exec(before.text)?.[1]);
+    expect(n).toBeGreaterThanOrEqual(1);
+    assertNoValues(before.text);
+    await call(c, 'discard_plan', { plan_id: b });
+    const after = await call(c, 'get_plan_status', { plan_id: a });
+    expect(after.text.includes('計画がほかに') ? Number(/計画がほかに ([0-9]+)件/.exec(after.text)?.[1]) : 0).toBe(n - 1);
+    await call(c, 'discard_plan', { plan_id: a });
+  });
+
   it('discards a plan without sending', async () => {
     const c = await connect();
     const id = String((await call(c, 'plan_fetch', { table: 'deg', column: 'protein', step: 'recipe:uniprot_go_terms' })).r.structuredContent?.['plan_id']);
