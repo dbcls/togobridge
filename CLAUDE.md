@@ -308,6 +308,10 @@ npm run docs:recipes             # regenerate docs/recipes.md after changing rec
   (HGNC ID → ClinVar P/LP variants of the gene, TogoVar REST, paged, cap
   10,000 with a cut probe), operation output mode `counts` (counts in the
   table, variants in the export's 変異 sheet, totals only to the model).
+  Version 2 (2026-12-22): P/LP total counted by the API (`?stat=1`), only
+  variants with a Japanese or gnomAD frequency fetched (`plp_total`;
+  `examples/gene_list` 14,878 → 1,167 rows); narrowing by coordinates
+  considered and not taken (specs §5.4).
   No frequency threshold (DBCLS, 2026-12-07). Tests in `tests/gene.test.ts`;
   live check in `tests/fetch.live.test.ts`. Checked in Claude Desktop
   (macOS, 2026-12-08, `examples/gene_list`, `examples/variant_list`): totals

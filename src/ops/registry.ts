@@ -27,7 +27,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { GENE_VARIANT_CAP, HGNC_ITEM_PATTERN, JAPANESE_PANELS, OVERSEAS_PANEL, TOGOVAR_GENE_API } from '../fetch/togovar.js';
+import { GENE_FREQUENCY_CLAUSE, GENE_TOTAL_FIELD, GENE_VARIANT_CAP, HGNC_ITEM_PATTERN, JAPANESE_PANELS, OVERSEAS_PANEL, TOGOVAR_GENE_API } from '../fetch/togovar.js';
 import type { Bundle, BundleRecipe } from '../recipes/types.js';
 import type { ColumnKind } from '../table/classify.js';
 import { shapeOf } from '../table/idkind.js';
@@ -211,22 +211,23 @@ export function geneClinicalOp(overrides: Overrides = {}): Operation {
     col('jp_min_gnomad_ratio'),
     col('jp_max_gnomad_ratio'),
   ];
-  const def = { v: 1, cap: step.cap, panels: JAPANESE_PANELS, overseas: OVERSEAS_PANEL, detail: detail.map((d) => d.var) };
+  const def = { v: 2, cap: step.cap, panels: JAPANESE_PANELS, overseas: OVERSEAS_PANEL, with_frequency: GENE_FREQUENCY_CLAUSE, detail: detail.map((d) => d.var) };
   return {
     kind: 'function',
     id: GENE_CLINICAL_OP,
     short: 'plp',
-    version: 1,
+    version: 2,
     sha256: sha(def),
     title_ja: '遺伝子の病原性変異と日本人集団の頻度（TogoVar）',
     summary_ja:
-      `遺伝子（HGNC ID）ごとに、ClinVar で病原性（pathogenic / likely pathogenic）とされた変異を TogoVar から取り、日本人集団と gnomAD の頻度を付けます。` +
+      `遺伝子（HGNC ID）ごとに、ClinVar で病原性（pathogenic / likely pathogenic）とされた変異の数を TogoVar で数え、そのうち日本人集団または gnomAD の頻度がある変異を、頻度を付けて取ります。` +
       `表には遺伝子ごとの件数だけを入れ、変異ごとの頻度は書き出しファイルの「変異」シートに出します。「日本人で多い」といった判定はしません。1遺伝子 ${GENE_VARIANT_CAP.toLocaleString('en-US')}変異まで。`,
     input: { kind: 'hgnc_id', pattern: HGNC_ITEM_PATTERN },
     params: [],
     steps: [step],
     output: {
       mode: 'counts',
+      total: col(GENE_TOTAL_FIELD, 'plp_total'),
       columns: [col('jp_n_panels', 'plp_with_jp_af'), col(`${OVERSEAS_PANEL}_af`, 'plp_with_gnomad_af'), col('capped', 'plp_capped')],
       detail,
     },

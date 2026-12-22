@@ -70,7 +70,7 @@ export function recipeLines(recipes: readonly BundleRecipe[], kind?: ColumnKind,
       lines.push(`注釈: recipe:${FUNCTION_RECIPE} はレビュー済み（Swiss-Prot）のエントリだけです。${UNREVIEWED_GO_HINT_JA}`);
     }
   }
-  const gene = `遺伝子の病原性変異: ${GENE_CLINICAL_OP}（入力: HGNC ID の列）。遺伝子ごとに ClinVar の病原性変異の件数を表に入れ、変異ごとの日本人集団・gnomAD の頻度は書き出しの「変異」シートへ。頻度差の大きい変異を探すには TogoVar のサイトの Advanced Search が向いています。`;
+  const gene = `遺伝子の病原性変異: ${GENE_CLINICAL_OP}（入力: HGNC ID の列）。遺伝子ごとに ClinVar の病原性変異の件数と、そのうち日本人集団または gnomAD の頻度がある件数を表に入れ、頻度のある変異ごとの頻度は書き出しの「変異」シートへ。頻度差の大きい変異を探すには TogoVar のサイトの Advanced Search が向いています。`;
   if (kind === undefined) {
     lines.push('ID の変換: convert:<種類>（遺伝子の ID 同士: uniprot, ensembl_gene, hgnc_id, ncbigene。化合物: chembl, pubchem_cid。UniProt と PDB: uniprot, pdb。タンパク質のアクセッションから uniprot）、遺伝子記号から HGNC ID: resolve:gene_symbol');
     lines.push(gene);

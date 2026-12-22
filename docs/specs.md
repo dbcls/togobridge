@@ -383,18 +383,26 @@ functions): `docs/recipes.md`, generated from the bundle and
     alone has 27,895 per the MIE `gene_variants` example), so a gene input
     (HGNC ID column; gene symbols go through `resolve:gene_symbol` first)
     adds counts to the table and puts the variants in the export. Per
-    gene: variants with ClinVar significance pathogenic or likely
-    pathogenic (TogoVar REST, `gene` and `significance` with source
-    `clinvar`, as in TogoMCP's `togovar_search_variant`), each with
-    Japanese-population frequencies and gnomAD genomes. One gene per
-    batch, pages of 1,000 with integer offsets. Cap: 10,000 variants per
-    gene. The API returns rows in position order with no other sort, so a
-    cap cuts one end of the gene arbitrarily; it is set above real genes
-    (ClinVar P/LP on 2026-12-07: BRCA2 5,661, BRCA1 4,172), and after
-    10,000 rows one more row is asked for with the key form of `offset`;
-    if there is one, the gene is marked as cut (first 10,000 in position
-    order) in the table, the summary and the export. Variants without any
-    frequency are kept (BRCA2: ToMMo 100, gnomAD genomes 172).
+    gene: the number of variants with ClinVar significance pathogenic or
+    likely pathogenic (TogoVar REST, `gene` and `significance` with source
+    `clinvar`, as in TogoMCP's `togovar_search_variant`), counted by the
+    API (`?stat=1`, `limit: 0`), and those of them with a frequency in a
+    Japanese panel or gnomAD genomes, each with its frequencies (revised
+    2026-12-22: the frequency condition is a TogoVar API filter; a
+    frequency of 0 counts, and variants failing a panel's quality filter
+    are kept). Variants with no frequency in any of these panels are
+    counted, not fetched: they add nothing to the comparison and were
+    most of the rows (BRCA2 5,661 P/LP, 264 with a frequency; the ten
+    genes of `examples/gene_list` 14,878 → 1,167 rows, about a minute →
+    7 s). One gene per batch, pages of 1,000 with integer offsets. Cap:
+    10,000 variants per gene, now a guard only. The API returns rows in
+    position order with no other sort, so a cap cuts one end of the gene
+    arbitrarily; after 10,000 rows one more row is asked for with the key
+    form of `offset`; if there is one, the gene is marked as cut (first
+    10,000 in position order) in the table, the summary and the export.
+    Narrowing by coordinates was considered and not taken: a range that
+    covers the gene returns at least the gene's variants, HGNC gives only
+    the cytogenetic band, and no gene reaches the cap.
   - Frequencies (decided 2026-12-07 with DBCLS): whether a difference
     is "large" depends on the purpose and the variant, so TogoBridge sets
     no threshold and makes no "common in Japan" call. Screening for large
@@ -410,9 +418,12 @@ functions): `docs/recipes.md`, generated from the bundle and
       a ratio).
     - gnomAD genomes overall (`gnomad_genomes`) for now, and the
       Japanese/gnomAD ratios for the Japanese min and max.
-  - Output (operation output mode `counts`): per row of the table,
-    `plp_n` (P/LP variants), `plp_with_jp_af`, `plp_with_gnomad_af` and
-    `plp_capped`; the row count is unchanged. Per-variant rows go to the
+  - Output (operation output mode `counts`, with a `total` column): per
+    row of the table, `plp_total` (P/LP variants), `plp_n` (of them, with
+    a Japanese or gnomAD frequency: the variants fetched),
+    `plp_with_jp_af`, `plp_with_gnomad_af` and `plp_capped`; the row count
+    is unchanged. A gene with P/LP variants but none with a frequency is
+    あり with `plp_n` 0. Per-variant rows go to the
     export's 変異 sheet. The model receives these counts summed over the
     table's genes (summarize), never per gene: a per-gene count would name
     the gene (hard rule 1).

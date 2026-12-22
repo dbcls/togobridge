@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+- Gene list (example 3, `function:togovar_gene_clinical`, version 2): the
+  number of ClinVar P/LP variants of each gene is counted by the TogoVar
+  API, and only the variants with a frequency in a Japanese panel or in
+  gnomAD genomes are fetched (a frequency of 0 counts; variants failing a
+  panel's quality filter are kept). New table column `plp_total`; `plp_n`
+  is now the variants with a frequency. The 変異 sheet lists only those
+  (BRCA2: 5,661 P/LP, 264 rows; `examples/gene_list`: 14,878 → 1,167 rows,
+  about a minute → 7 s). The 10,000-variant cap stays as a guard. Plans
+  made with version 1 are not joined (「手順が更新された」); plan again.
+
 ## [0.0.15] - 2026-12-18
 
 ### Added

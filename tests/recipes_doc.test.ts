@@ -32,20 +32,20 @@ function source(s: OpStep): string {
     case 'togoid': return `TogoID ${s.route[0]} → ${s.route[1]}${s.label_ja ? ` (${s.label_ja})` : ''}`;
     case 'hgnc_symbol': return 'HGNC REST (previous symbols, aliases)';
     case 'togovar_frequency': return 'TogoVar REST (frequencies)';
-    case 'togovar_gene': return `TogoVar REST (gene, up to ${s.cap.toLocaleString('en-US')} variants)`;
+    case 'togovar_gene': return `TogoVar REST (gene: P/LP count, then variants with a Japanese or gnomAD frequency, up to ${s.cap.toLocaleString('en-US')})`;
   }
 }
 
 function shape(op: Operation): string {
   const o = op.output;
   if (o.mode === 'expand') return `rows multiply (1:N); new ${kind(o.kind)} column`;
-  if (o.mode === 'counts') return 'counts per row; variants in the export';
+  if (o.mode === 'counts') return 'counts per row; variants with a frequency in the export';
   return o.aggregate === 'numeric_summary' ? `per-row statistics${o.unit ? ` (${o.unit.value} only)` : ''}` : 'per-row lists';
 }
 
 function columns(op: Operation): string {
   const o = op.output;
-  const names = o.mode === 'aggregate' ? aggColumns({ output: o }).map((c) => c.name).filter((n) => n !== 'n') : o.columns.map((c) => c.name);
+  const names = o.mode === 'aggregate' ? aggColumns({ output: o }).map((c) => c.name).filter((n) => n !== 'n') : [...(o.mode === 'counts' && o.total ? [o.total.name] : []), ...o.columns.map((c) => c.name)];
   return names.map((c) => `\`${c}\``).join(', ');
 }
 

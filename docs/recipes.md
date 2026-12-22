@@ -20,7 +20,7 @@ Besides the columns listed, every plan adds `<prefix>_n` (result rows per item) 
 | `recipe:uniprot_go_terms` (`uniprot_go_terms`) | UniProt (`uniprot`) | `go_id`, `go_label` | per-row lists | rdfportal.org | `uniprot/go_label_pin` |
 | `recipe:uniprot_reactome_pathways` (`uniprot_reactome_pathways`) | UniProt (`uniprot`) | `reactome_id`, `reactome_pathway` | per-row lists | rdfportal.org | `reactome/protein_pathway_list` |
 | `resolve:gene_symbol` (`resolve_gene`) | 遺伝子記号 (`gene_symbol`) | `hgnc_id`, `hgnc_symbol`, `hgnc_match` | rows multiply (1:N); new HGNC ID (`hgnc_id`) column | api.togoid.dbcls.jp, rest.genenames.org | TogoID hgnc_symbol → hgnc → (missed only) HGNC REST (previous symbols, aliases) |
-| `function:togovar_gene_clinical` (`plp`) | HGNC ID (`hgnc_id`) | `plp_with_jp_af`, `plp_with_gnomad_af`, `plp_capped` | counts per row; variants in the export | grch38.togovar.org | TogoVar REST (gene, up to 10,000 variants) |
+| `function:togovar_gene_clinical` (`plp`) | HGNC ID (`hgnc_id`) | `plp_total`, `plp_with_jp_af`, `plp_with_gnomad_af`, `plp_capped` | counts per row; variants with a frequency in the export | grch38.togovar.org | TogoVar REST (gene: P/LP count, then variants with a Japanese or gnomAD frequency, up to 10,000) |
 
 ## ID conversions (TogoID)
 
@@ -48,5 +48,5 @@ Step `convert:<target>` (prefix `convert_<target>`). Rows multiply when one ID m
 - **`recipe:uniprot_go_terms`** UniProt ID から GO 用語を取得: 各タンパク質に付いた GO 用語（ID と名称）を取得します。
 - **`recipe:uniprot_reactome_pathways`** UniProt ID から Reactome のパスウェイを取得: 各タンパク質が反応に直接関わるヒトの Reactome パスウェイ（安定 ID R-HSA-… と名称）を取得します。 複合体やタンパク質グループの一員としての関与、アイソフォームも含めます。上位のパスウェイ（例 Signaling Pathways）は含めません。
 - **`resolve:gene_symbol`** 遺伝子記号から HGNC ID へ（TogoID、HGNC）: 承認済みの遺伝子記号は TogoID で HGNC ID に変換します。変換できなかった記号だけを HGNC に問い合わせ、以前の記号、別名の順に調べます。別名が複数の遺伝子に当たる場合は推測せず「あいまい」とします。
-- **`function:togovar_gene_clinical`** 遺伝子の病原性変異と日本人集団の頻度（TogoVar）: 遺伝子（HGNC ID）ごとに、ClinVar で病原性（pathogenic / likely pathogenic）とされた変異を TogoVar から取り、日本人集団と gnomAD の頻度を付けます。表には遺伝子ごとの件数だけを入れ、変異ごとの頻度は書き出しファイルの「変異」シートに出します。「日本人で多い」といった判定はしません。1遺伝子 10,000変異まで。
+- **`function:togovar_gene_clinical`** 遺伝子の病原性変異と日本人集団の頻度（TogoVar）: 遺伝子（HGNC ID）ごとに、ClinVar で病原性（pathogenic / likely pathogenic）とされた変異の数を TogoVar で数え、そのうち日本人集団または gnomAD の頻度がある変異を、頻度を付けて取ります。表には遺伝子ごとの件数だけを入れ、変異ごとの頻度は書き出しファイルの「変異」シートに出します。「日本人で多い」といった判定はしません。1遺伝子 10,000変異まで。
 - **`convert:uniprot`** (from タンパク質のアクセッション (`protein_accession`)) タンパク質のアクセッションから UniProt へ（TogoID）: RefSeq（NP_、YP_、WP_ など）と INSDC（3文字＋5桁）のタンパク質のアクセッションを、形式ごとに TogoID で UniProt に変換します。ほかの形式（3文字＋7桁の INSDC、PDB の鎖など）は送りません。1つの ID が複数に対応する場合は、行を増やしてすべて残します。

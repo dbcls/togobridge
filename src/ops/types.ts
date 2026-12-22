@@ -72,8 +72,12 @@ export type OpOutput =
    * the number of result rows, and each column counts the rows whose `var`
    * is not empty. The result rows themselves go to the export (sheet
    * DETAIL_SHEET), with `detail` columns (src/export/export.ts).
+   * With `total`, a row carrying `total.var` is not a result row but the
+   * item's summary: its value (a count the source reported) becomes column
+   * `total.name`, placed before `n`; such rows are not counted in `n` or
+   * the other columns and are not exported as detail.
    */
-  | { mode: 'counts'; columns: OutColumn[]; detail: OutColumn[] };
+  | { mode: 'counts'; total?: OutColumn; columns: OutColumn[]; detail: OutColumn[] };
 
 export interface Operation {
   kind: OpKind;
