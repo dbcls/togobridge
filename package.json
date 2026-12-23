@@ -1,6 +1,6 @@
 {
   "name": "togobridge",
-  "version": "0.0.15",
+  "version": "0.0.16",
   "description": "Claude Desktop extension: join your own Excel/CSV tables with public life-science databases, locally.",
   "type": "module",
   "main": "dist/index.js",

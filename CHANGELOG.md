@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-24
+
 ### Changed
 - Gene list (example 3, `function:togovar_gene_clinical`, version 2): the
   number of ClinVar P/LP variants of each gene is counted by the TogoVar
