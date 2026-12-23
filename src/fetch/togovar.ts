@@ -156,32 +156,56 @@ export function togovarFetcher(client: HttpClient, step: TogovarStepInput, cache
 
 /**
  * ClinVar P/LP variants of a gene (docs/specs.md §5.4, gene list of
- * example 3). One item is one HGNC ID (`HGNC:1101`); the API is asked
+ * example 3). One item is one HGNC ID (`HGNC:1101`). Two kinds of request
+ * (decided 2026-12-22; measured that day: BRCA2 5,661 P/LP variants, 264
+ * of them with a frequency; BRCA1 4,172 and 173):
  *
- *   {"limit": 1000, "offset": n, "query": {"and": [
- *     {"gene": {"relation": "eq", "terms": [1101]}},
- *     {"significance": {"relation": "eq", "source": ["clinvar"],
- *                       "terms": ["pathogenic", "likely_pathogenic"]}}]}}
+ * 1. The P/LP total, counted by the API without rows (`?stat=1`,
+ *    `limit: 0`; `statistics.filtered`):
  *
- * page by page (integer offsets up to GENE_VARIANT_CAP; the API allows
- * offset + limit ≤ 10,000). Rows come in position order and there is no
- * other sort, so a cap cuts one end of the gene: after GENE_VARIANT_CAP
- * rows one more row is asked for with the key form of `offset` (the last
- * row's [chromosome, position, reference, alternate]), and if there is one
- * the last kept row carries `capped`. BRCA2 had 5,661 such variants on
- * 2026-12-07 (BRCA1 4,172), so real genes are not cut.
+ *      {"limit": 0, "query": {"and": [
+ *        {"gene": {"relation": "eq", "terms": [1101]}},
+ *        {"significance": {"relation": "eq", "source": ["clinvar"],
+ *                          "terms": ["pathogenic", "likely_pathogenic"]}}]}}
  *
- * Each variant becomes one Row: `variant` (chr-pos-ref-alt), `rs`,
- * `clinvar` (VCV IDs), `clinvar_significance` (ClinVar codes, e.g. P; LP),
+ * 2. Only the P/LP variants with a frequency in a Japanese panel or in
+ *    gnomAD genomes (the comparison example 3 is for), page by page:
+ *
+ *      {"limit": 1000, "offset": n, "query": {"and": [ gene, significance,
+ *        {"or": [{"frequency": {"dataset": {"name": "tommo"},
+ *                 "frequency": {"gte": 0}, "filtered": false}}, …]}]}}
+ *
+ *    `gte: 0` keeps a variant a panel lists with frequency 0 (looked at,
+ *    not seen: BRCA2 264 against 255 with `gt: 0`); `filtered: false`
+ *    keeps variants that fail a panel's quality filter (the API's default,
+ *    stated; 249 with `true`). The row's `_filter` fields are not kept.
+ *
+ * Integer offsets go up to GENE_VARIANT_CAP (the API allows offset + limit
+ * ≤ 10,000). Rows come in position order and there is no other sort, so a
+ * cap cuts one end of the gene: after GENE_VARIANT_CAP rows one more row is
+ * asked for with the key form of `offset` (the last row's [chromosome,
+ * position, reference, alternate]), and if there is one the last kept row
+ * carries `capped`. With the frequency condition no real gene comes near
+ * the cap; it stays as a guard.
+ *
+ * The fetcher returns, per gene with P/LP variants, one summary row
+ * `{gene_total}` (not a variant: GENE_TOTAL_FIELD) and then one Row per
+ * variant: `variant` (chr-pos-ref-alt), `rs`, `clinvar` (VCV IDs),
+ * `clinvar_significance` (ClinVar codes, e.g. P; LP),
  * `most_severe_consequence` (SO accession), the Japanese panels' and gnomAD
  * genomes' `_af` and the Japanese summary of frequencyRow (other panels and
- * the ac/an/filter fields are not kept: a gene can have thousands of rows).
+ * the ac/an/filter fields are not kept). A gene without P/LP variants gets
+ * no rows.
  */
 
 export const GENE_VARIANT_CAP = 10_000;
 export const GENE_PAGE = 1000;
 export const HGNC_ITEM_PATTERN = 'HGNC:[0-9]{1,6}';
 export const GENE_QUERY_SIGNIFICANCE = ['pathogenic', 'likely_pathogenic'] as const;
+/** Field of the one summary row per gene: the number of P/LP variants (all, with a frequency or not). */
+export const GENE_TOTAL_FIELD = 'gene_total';
+/** Panels a fetched variant must have a frequency in (any of them). */
+export const GENE_FREQUENCY_PANELS = [...JAPANESE_PANELS, OVERSEAS_PANEL] as const;
 
 const KEEP_FIELDS = new Set<string>([
   ...JAPANESE_PANELS.map((p) => `${p}_af`),
@@ -200,20 +224,35 @@ interface GeneApiRow extends ApiRow {
   most_severe_consequence?: unknown;
 }
 
-/** The request body for one page of a gene's P/LP variants. */
-export function geneVariantsQuery(hgnc: string, offset: number | [string, number, string, string], limit = GENE_PAGE): unknown {
+function hgncNumber(hgnc: string): number {
   const m = /^HGNC:([0-9]{1,6})$/.exec(hgnc);
   if (!m) throw new FetchError('refused', 'item is not an HGNC ID');
-  return {
-    limit,
-    offset,
-    query: {
-      and: [
-        { gene: { relation: 'eq', terms: [Number(m[1])] } },
-        { significance: { relation: 'eq', source: ['clinvar'], terms: [...GENE_QUERY_SIGNIFICANCE] } },
-      ],
-    },
-  };
+  return Number(m[1]);
+}
+
+const genePlp = (hgnc: string) => [
+  { gene: { relation: 'eq', terms: [hgncNumber(hgnc)] } },
+  { significance: { relation: 'eq', source: ['clinvar'], terms: [...GENE_QUERY_SIGNIFICANCE] } },
+];
+
+/** A frequency (0 included) in any of GENE_FREQUENCY_PANELS, quality filter or not. */
+export const GENE_FREQUENCY_CLAUSE = {
+  or: GENE_FREQUENCY_PANELS.map((name) => ({ frequency: { dataset: { name }, frequency: { gte: 0 }, filtered: false } })),
+};
+
+/** What a plan records as the gene step's query form (its sha256 is the plan's and cache key's). */
+export function geneQueryForm(cap: number): string {
+  return `togovar:search/variant:gene,clinvar=${GENE_QUERY_SIGNIFICANCE.join(',')}:total;with ${JSON.stringify(GENE_FREQUENCY_CLAUSE)}:cap=${cap}`;
+}
+
+/** The request body counting a gene's P/LP variants (send with `?stat=1`). */
+export function geneTotalQuery(hgnc: string): unknown {
+  return { limit: 0, query: { and: genePlp(hgnc) } };
+}
+
+/** The request body for one page of a gene's P/LP variants with a frequency. */
+export function geneVariantsQuery(hgnc: string, offset: number | [string, number, string, string], limit = GENE_PAGE): unknown {
+  return { limit, offset, query: { and: [...genePlp(hgnc), GENE_FREQUENCY_CLAUSE] } };
 }
 
 const titles = (xs: Array<{ title?: unknown }> | undefined) => [...new Set((xs ?? []).map((e) => e.title).filter((t): t is string => typeof t === 'string'))].sort();
@@ -246,22 +285,36 @@ export function togovarGeneFetcher(client: HttpClient, step: TogovarGeneStepInpu
   return {
     endpoint: step.endpoint,
     cacheKey,
-    querySha256: createHash('sha256').update(`togovar:search/variant:gene,clinvar=${GENE_QUERY_SIGNIFICANCE.join(',')}:cap=${cap}`, 'utf8').digest('hex'),
+    querySha256: createHash('sha256').update(geneQueryForm(cap), 'utf8').digest('hex'),
     batchSize: 1,
     async fetch(items, timeoutMs) {
       const byItem = new Map<string, Row[]>();
       let attempts = 0;
       let status = 200;
       let nRows = 0;
-      const post = async (body: unknown) => {
-        const res = await client.json(`${step.endpoint}?stat=0`, { method: 'POST', body, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+      const call = async (body: unknown, stat: 0 | 1) => {
+        const res = await client.json(`${step.endpoint}?stat=${stat}`, { method: 'POST', body, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
         attempts += res.attempts;
         status = res.status;
-        const data = (res.data as { data?: unknown }).data;
-        if (!Array.isArray(data)) throw new FetchError('parse', 'no data in TogoVar response', res.status, attempts);
-        return data as GeneApiRow[];
+        return { status: res.status, data: res.data as { data?: unknown; statistics?: { filtered?: unknown } } };
+      };
+      const post = async (body: unknown) => {
+        const res = await call(body, 0);
+        if (!Array.isArray(res.data.data)) throw new FetchError('parse', 'no data in TogoVar response', res.status, attempts);
+        return res.data.data as GeneApiRow[];
+      };
+      const total = async (hgnc: string) => {
+        const res = await call(geneTotalQuery(hgnc), 1);
+        const n = res.data.statistics?.filtered;
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new FetchError('parse', 'no count in TogoVar response', res.status, attempts);
+        return n;
       };
       for (const hgnc of items) {
+        const n = await total(hgnc);
+        if (n === 0) {
+          byItem.set(hgnc, []);
+          continue;
+        }
         const raw: GeneApiRow[] = [];
         for (let offset = 0; offset < cap; offset += page) {
           const data = await post(geneVariantsQuery(hgnc, offset, Math.min(page, cap - offset)));
@@ -275,7 +328,7 @@ export function togovarGeneFetcher(client: HttpClient, step: TogovarGeneStepInpu
           if ((await post(geneVariantsQuery(hgnc, key, 1))).length > 0) rows[rows.length - 1]!['capped'] = '1';
         }
         nRows += rows.length;
-        byItem.set(hgnc, rows);
+        byItem.set(hgnc, [{ [GENE_TOTAL_FIELD]: String(n) }, ...rows]);
       }
       return { byItem, unmatched: 0, http_status: status, attempts, n_rows: nRows };
     },

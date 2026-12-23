@@ -211,6 +211,7 @@ function detailRows(con: Parameters<typeof cachedRows>[0], info: ResultInfo): Co
       .map((r: { toJSON(): Record<string, unknown> }) => String(r.toJSON()['k']));
     for (const k of keys) {
       for (const r of mergeSteps(perStep, k, jp.op.step_mode, stepPatterns(jp.plan.steps)) ?? []) {
+        if (out.total && r[out.total.var] !== undefined) continue; // the item's summary, not a detail row
         if (rows.length >= DETAIL_MAX_ROWS) {
           rows.push([jp.plan.id, null, null, `Excel の行数の上限のため、ここで打ち切りました（${DETAIL_MAX_ROWS.toLocaleString('en-US')}行）`]);
           return { header, rows };

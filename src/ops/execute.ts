@@ -18,7 +18,7 @@ import type { HttpClient } from '../fetch/http.js';
 import { paramQuery, sparqlFetcher } from '../fetch/sparql.js';
 import { fullMatch } from '../recipes/bind.js';
 import { togoidFetcher } from '../fetch/togoid.js';
-import { togovarFetcher, togovarGeneFetcher } from '../fetch/togovar.js';
+import { geneQueryForm, togovarFetcher, togovarGeneFetcher } from '../fetch/togovar.js';
 import { STEP_FIELD } from '../join/aggregate.js';
 import type { Operation, OpStep, StepMode } from './types.js';
 
@@ -106,14 +106,14 @@ export function planSteps(op: Operation, params: Readonly<Record<string, string>
         };
       }
       case 'togovar_gene': {
-        const q = sha(`togovar:search/variant:gene,clinvar=pathogenic,likely_pathogenic:cap=${s.cap}`);
+        const q = sha(geneQueryForm(s.cap));
         return {
           type: 'togovar_gene',
           endpoint: s.endpoint,
           cache_key: cacheKey(op.id, op.version, q, { step: String(i) }),
           batch_size: 1,
           query_sha256: q,
-          label_ja: `TogoVar API で遺伝子ごとに ClinVar の病原性変異と頻度を取得（1遺伝子ずつ、${s.cap.toLocaleString('en-US')}変異まで）`,
+          label_ja: `TogoVar API で遺伝子ごとに ClinVar の病原性変異の数と、日本人集団または gnomAD の頻度がある変異を取得（1遺伝子ずつ、${s.cap.toLocaleString('en-US')}変異まで）`,
         };
       }
     }

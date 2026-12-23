@@ -131,7 +131,10 @@ function opColumns(op: Operation): Array<{ agg: string; type: 'text' | 'number' 
   if (op.output.mode === 'aggregate') {
     return aggColumns({ output: op.output }).map((c) => ({ agg: c.name, type: c.type }));
   }
-  if (op.output.mode === 'counts') return [{ agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'number' as const }))];
+  if (op.output.mode === 'counts') {
+    const t = op.output.total;
+    return [...(t ? [{ agg: t.name, type: 'number' as const }] : []), { agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'number' as const }))];
+  }
   return [{ agg: 'n', type: 'number' }, ...op.output.columns.map((c) => ({ agg: c.name, type: 'text' as const })), { agg: 'candidates', type: 'text' as const }];
 }
 
@@ -142,9 +145,16 @@ function itemRows(op: Operation, rows: Row[]): { status: ItemStatus; recs: Array
     return { status: rows.length > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
   }
   if (op.output.mode === 'counts') {
-    const rec: Record<string, AggValue> = { n: rows.length };
-    for (const c of op.output.columns) rec[c.name] = rows.filter((r) => (r[c.var] ?? '') !== '').length;
-    return { status: rows.length > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
+    const t = op.output.total;
+    const detail = t ? rows.filter((r) => r[t.var] === undefined) : rows;
+    const rec: Record<string, AggValue> = { n: detail.length };
+    for (const c of op.output.columns) rec[c.name] = detail.filter((r) => (r[c.var] ?? '') !== '').length;
+    let total = 0;
+    if (t) {
+      for (const r of rows) if (r[t.var] !== undefined) total += Number(r[t.var]) || 0;
+      rec[t.name] = total;
+    }
+    return { status: detail.length > 0 || total > 0 ? ITEM_STATUS.found : ITEM_STATUS.none, recs: [rec] };
   }
   const cols = op.output.columns;
   if (rows.some((r) => r['match'] === MATCH_AMBIGUOUS)) {
